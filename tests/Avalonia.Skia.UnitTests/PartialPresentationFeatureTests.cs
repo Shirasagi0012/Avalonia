@@ -26,6 +26,26 @@ public class PartialPresentationFeatureTests
     }
 
     [Fact]
+    public void Drawing_Context_Preserves_Color_Metadata_And_Partial_Presentation()
+    {
+        var format = new PlatformSurfaceColorFormat(PlatformPixelEncoding.RgbaF16, PlatformColorSpace.ScRgbLinear);
+        var volume = new PlatformSurfaceColorVolume { ReferenceWhiteScale = 2 };
+        using var session = new Session { ColorFormat = format, PreferredColorVolume = volume };
+        using var target = new SkiaGpuRenderTarget(null!, new Target(session));
+        using var context = target.CreateDrawingContext(new(new PixelSize(10, 10), 1,
+            CompositionTransparencyLevel.None), out var properties);
+
+        Assert.Equal(format, target.Properties.ColorFormat);
+        Assert.True(target.Properties.SupportsPartialPresentation);
+        Assert.Equal(volume, properties.PreferredColorVolume);
+        Assert.Same(session, context.GetFeature<IPartialPresentationFeature>());
+
+        using var lease = context.GetFeature<ISkiaSharpApiLeaseFeature>()!.Lease();
+        Assert.Equal(format, lease.ColorFormat);
+        Assert.Equal(volume, lease.PreferredColorVolume);
+    }
+
+    [Fact]
     public void Failed_Context_Construction_Disposes_An_Unsuccessful_Session()
     {
         using var session = new Session { FailSurfaceAccess = true };
@@ -38,6 +58,7 @@ public class PartialPresentationFeatureTests
     private sealed class Target(Session session) : ISkiaGpuRenderTarget
     {
         public RenderTargetProperties Properties => new() { SupportsPartialPresentation = true };
+        public PlatformSurfaceColorFormat ColorFormat => session.ColorFormat;
         public ISkiaGpuRenderSession BeginRenderingSession(IRenderTarget.RenderTargetSceneInfo sceneInfo) => session;
         public void Dispose() { }
     }
@@ -52,6 +73,8 @@ public class PartialPresentationFeatureTests
         public GRContext GrContext => null!;
         public SKSurface SkSurface => FailSurfaceAccess ? throw new InvalidOperationException() : _surface;
         public double ScaleFactor => 1;
+        public PlatformSurfaceColorFormat ColorFormat { get; init; }
+        public PlatformSurfaceColorVolume? PreferredColorVolume { get; init; }
         public GRSurfaceOrigin SurfaceOrigin => GRSurfaceOrigin.TopLeft;
         public IPartialPresentationFeature PartialPresentation => this;
         public IPartialPresentationBuffer? Buffer => null;

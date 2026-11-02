@@ -65,6 +65,7 @@ internal unsafe class CompositionSwapchainRenderTarget : IDirect3D11TextureRende
     {
         _context = context;
         _host = host;
+        ColorFormat = Win32SurfaceColorFormat.Negotiated(context);
 
         try
         {
@@ -94,13 +95,23 @@ internal unsafe class CompositionSwapchainRenderTarget : IDirect3D11TextureRende
     public PlatformRenderTargetState State =>
         _context.IsLost || _lost ? PlatformRenderTargetState.Corrupted : PlatformRenderTargetState.Ready;
 
+    public PlatformSurfaceColorFormat ColorFormat { get; }
+
+    public PlatformSurfaceColorVolume? PreferredColorVolume =>
+        (_host.WindowInfo as EglGlPlatformSurface.IEglWindowGlPlatformSurfaceInfoWithColorVolume)
+        ?.PreferredColorVolume;
+
+    private DXGI_FORMAT DxgiFormat => ColorFormat.Encoding == PlatformPixelEncoding.RgbaF16
+        ? DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT
+        : DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
+
     private void CreateSwapchain(PixelSize size, bool isTransparency)
     {
         var desc = new DXGI_SWAP_CHAIN_DESC1
         {
             Width = (uint)size.Width,
             Height = (uint)size.Height,
-            Format = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM,
+            Format = DxgiFormat,
             SampleDesc = { Count = 1, Quality = 0 },
             BufferUsage = DxgiRenderTarget.DXGI_USAGE_RENDER_TARGET_OUTPUT,
             BufferCount = 2,
@@ -167,8 +178,7 @@ internal unsafe class CompositionSwapchainRenderTarget : IDirect3D11TextureRende
                     // All backbuffer references are released at this point: the previous
                     // session disposes its texture proxy before Present, and the EGL surface
                     // wrapping it is created and destroyed within a frame
-                    _swapChain.ResizeBuffers(2, (uint)size.Width, (uint)size.Height,
-                        DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+                    _swapChain.ResizeBuffers(2, (uint)size.Width, (uint)size.Height, DxgiFormat, 0);
                     _size = size;
                 }
 

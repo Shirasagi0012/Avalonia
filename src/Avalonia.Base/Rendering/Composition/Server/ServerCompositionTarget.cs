@@ -30,6 +30,7 @@ namespace Avalonia.Rendering.Composition.Server
         private IDrawingContextLayerImpl? _layer;
         private PartialPresentationDirtyRectHistory? _partialPresentationHistory;
         private Matrix _outputTransform = Matrix.Identity;
+        private (PlatformSurfaceColorFormat Format, PlatformSurfaceColorVolume? Volume) _colorState;
         private bool _updateRequested;
         private bool _redrawRequested;
         private bool _fullRedrawRequested;
@@ -170,6 +171,7 @@ namespace Avalonia.Rendering.Composition.Server
             {
                 _layer?.Dispose();
                 _layer = null;
+                _colorState = default;
                 _renderTarget.Dispose();
                 _renderTarget = null;
                 _redrawRequested = true;
@@ -233,6 +235,8 @@ namespace Avalonia.Rendering.Composition.Server
             var usePartialPresentation = targetProperties.SupportsPartialPresentation
                                          && DebugOverlays == RendererDebugOverlays.None;
             var needLayer = !outputTransform.IsIdentity || _overlays.RequireLayer
+                            || targetProperties.ColorFormat.ColorSpace is PlatformColorSpace.ScRgbLinear
+                                or PlatformColorSpace.Rec2020Pq
                             || !(targetProperties.IsSuitableForDirectRendering
                                  && (targetProperties.RetainsPreviousFrameContents
                                      || usePartialPresentation));
@@ -264,6 +268,11 @@ namespace Avalonia.Rendering.Composition.Server
                     || renderTargetContext is not IDrawingContextImplWithBackdropSupport { SupportsBackdrop: true }))
                 needLayer = true;
 
+            var colorState = (targetProperties.ColorFormat, properties.PreferredColorVolume);
+            var colorChanged = colorState != _colorState;
+            if (colorChanged)
+                _partialPresentationHistory = null;
+
             var renderBounds = new LtrbRect(0, 0, PixelSize.Width, PixelSize.Height);
             IPartialPresentationFeature? partialPresentation = null;
             PartialPresentationDirtyRectHistory? partialPresentationHistory = null;
@@ -274,8 +283,9 @@ namespace Avalonia.Rendering.Composition.Server
                     using (var renderTiming = Diagnostic.BeginCompositorRenderPass())
                     {
                         var recreateLayer = needLayer &&
-                                            (PixelSize != _layerSize || _layer == null || _layer.IsCorrupted);
-                        if (_fullRedrawRequested || recreateLayer
+                                            (PixelSize != _layerSize || _layer == null || _layer.IsCorrupted
+                                                || colorChanged);
+                        if (_fullRedrawRequested || recreateLayer || colorChanged
                                                  || (!needLayer && !usePartialPresentation &&
                                                      !properties.PreviousFrameIsRetained))
                         {
@@ -381,6 +391,7 @@ namespace Avalonia.Rendering.Composition.Server
                 // Record frame into history
                 partialPresentationHistory?.AfterSuccessfulDraw();
                 // Reset state
+                _colorState = colorState;
                 _fullRedrawRequested = false;
                 _redrawRequested = false;
                 DirtyRects.Initialize(renderBounds);
@@ -448,6 +459,7 @@ namespace Avalonia.Rendering.Composition.Server
                     {
                         _layer.Dispose();
                         _layer = null;
+                        _colorState = default;
                     }
                     _renderTarget?.Dispose();
                     _renderTarget = null;
@@ -459,6 +471,7 @@ namespace Avalonia.Rendering.Composition.Server
                 // Set to null for now
                 // TODO: Check per-platform to make sure that it's safe to dispose anyay
                 _layer = null;
+                _colorState = default;
                 _renderTarget = null;
                 
             }

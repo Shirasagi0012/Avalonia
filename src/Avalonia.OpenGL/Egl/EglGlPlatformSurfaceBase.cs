@@ -54,6 +54,15 @@ namespace Avalonia.OpenGL.Egl
 
         protected virtual bool SkipWaits => false;
 
+        public virtual PlatformSurfaceColorFormat ColorFormat => Context.Display.ColorFormat;
+
+        /// <summary>
+        /// The color volume the platform currently prefers for this surface. Read once per frame in
+        /// <see cref="BeginDraw(EglSurface, PixelSize, double, Action?, bool, Action?)"/> so the
+        /// value stays stable for the whole session.
+        /// </summary>
+        protected virtual PlatformSurfaceColorVolume? PreferredColorVolume => null;
+
         public abstract IGlPlatformSurfaceRenderingSession BeginDrawCore(IRenderTarget.RenderTargetSceneInfo sceneInfo);
 
         protected IGlPlatformSurfaceRenderingSession BeginDraw(EglSurface surface,
@@ -107,7 +116,8 @@ namespace Avalonia.OpenGL.Egl
                 }
                 success = true;
                 return new Session(Context.Display, Context, surface, size, scaling, restoreContext,
-                    onFinish, isYFlipped, SkipWaits, beforeSwap, partial, OnSwapBuffersFailed);
+                    onFinish, isYFlipped, SkipWaits, beforeSwap, partial, OnSwapBuffersFailed,
+                    ColorFormat, PreferredColorVolume);
             }
             finally
             {
@@ -136,11 +146,14 @@ namespace Avalonia.OpenGL.Egl
             public Session(EglDisplay display, EglContext context,
                 EglSurface glSurface, PixelSize size, double scaling,
                 IDisposable restoreContext, Action? onFinish, bool isYFlipped, bool skipWaits,
-                Action? beforeSwap, EglPartialPresentation.Session? partial, Action onSwapFailed)
+                Action? beforeSwap, EglPartialPresentation.Session? partial, Action onSwapFailed,
+                PlatformSurfaceColorFormat colorFormat, PlatformSurfaceColorVolume? preferredColorVolume)
             {
                 Size = size;
                 Scaling = scaling;
                 IsYFlipped = isYFlipped;
+                ColorFormat = colorFormat;
+                PreferredColorVolume = preferredColorVolume;
                 _context = context;
                 _display = display;
                 _glSurface = glSurface;
@@ -206,6 +219,8 @@ namespace Avalonia.OpenGL.Egl
             public PixelSize Size { get; }
             public double Scaling { get; }
             public bool IsYFlipped { get; }
+            public PlatformSurfaceColorFormat ColorFormat { get; }
+            public PlatformSurfaceColorVolume? PreferredColorVolume { get; }
         }
 
         public virtual PlatformRenderTargetState State =>
