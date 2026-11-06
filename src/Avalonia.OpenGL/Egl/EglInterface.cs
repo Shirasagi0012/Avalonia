@@ -183,6 +183,6 @@ namespace Avalonia.OpenGL.Egl
         public partial bool QueryDmaBufFormatsEXT(IntPtr display, int maxFormats, int* formats, out int numFormats);
 
         [GetProcAddress("eglQueryDmaBufModifiersEXT", true)]
-        public partial bool QueryDmaBufModifiersEXT(IntPtr display, int format, int maxModifiers, ulong* modifiers, bool* externalOnly, out int numModifiers);
+        public partial bool QueryDmaBufModifiersEXT(IntPtr display, int format, int maxModifiers, ulong* modifiers, uint* externalOnly, out int numModifiers);
     }
 }

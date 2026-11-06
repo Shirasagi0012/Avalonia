@@ -102,13 +102,12 @@ internal partial class EglExternalObjectsFeature
                 }
 
                 var modifiers = new ulong[modifierCount];
-                // EGLBoolean is 4 bytes; back the external-only buffer with ints.
-                var externalOnly = new int[modifierCount];
+                var externalOnly = new uint[modifierCount];
                 fixed (ulong* modifiersPtr = modifiers)
-                fixed (int* externalOnlyPtr = externalOnly)
+                fixed (uint* externalOnlyPtr = externalOnly)
                 {
                     if (!egl.QueryDmaBufModifiersEXT(display, format, modifierCount, modifiersPtr,
-                            (bool*)externalOnlyPtr, out modifierCount))
+                            externalOnlyPtr, out modifierCount))
                         continue;
                 }
 
