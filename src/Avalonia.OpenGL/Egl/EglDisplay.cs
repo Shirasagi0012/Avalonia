@@ -35,12 +35,16 @@ namespace Avalonia.OpenGL.Egl
 
         }
 
-        public EglDisplay(EglDisplayCreationOptions options) : this(EglDisplayUtils.CreateDisplay(options), options)
+        public EglDisplay(EglDisplayCreationOptions options) : this(EglDisplayUtils.CreateDisplay(options), options, true)
         {
             
         }
         
-        public EglDisplay(IntPtr display, EglDisplayOptions options)
+        public EglDisplay(IntPtr display, EglDisplayOptions options) : this(display, options, false)
+        {
+        }
+
+        private EglDisplay(IntPtr display, EglDisplayOptions options, bool terminateOnFailure)
         {
             _egl = options.Egl ?? new EglInterface();
             SupportsSharing = options.SupportsContextSharing;
@@ -49,16 +53,27 @@ namespace Avalonia.OpenGL.Egl
             if(_display == IntPtr.Zero)
                 throw new ArgumentException();
 
-            _config = EglDisplayUtils.InitializeAndGetConfig(_egl, display, options.GlVersions, options.ProbeConfig,
-                options.AllowPbufferOnlyConfigs);
-            var extensions = new HashSet<string>(
-                (_egl.QueryString(display, EGL_EXTENSIONS) ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries));
-            SupportsBufferAge = extensions.Contains("EGL_EXT_buffer_age");
-            SupportsPartialUpdate = extensions.Contains("EGL_KHR_partial_update") && _egl.IsSetDamageRegionKhrAvailable;
-            SupportsSwapBuffersWithDamageKhr = extensions.Contains("EGL_KHR_swap_buffers_with_damage") &&
-                                              _egl.IsSwapBuffersWithDamageKhrAvailable;
-            SupportsSwapBuffersWithDamageExt = extensions.Contains("EGL_EXT_swap_buffers_with_damage") &&
-                                              _egl.IsSwapBuffersWithDamageExtAvailable;
+            try
+            {
+                _config = EglDisplayUtils.InitializeAndGetConfig(_egl, display, options.GlVersions, options.ProbeConfig,
+                    options.AllowPbufferOnlyConfigs);
+                var extensions = new HashSet<string>(
+                    (_egl.QueryString(display, EGL_EXTENSIONS) ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                SupportsBufferAge = extensions.Contains("EGL_EXT_buffer_age");
+                SupportsPartialUpdate = extensions.Contains("EGL_KHR_partial_update") && _egl.IsSetDamageRegionKhrAvailable;
+                SupportsSwapBuffersWithDamageKhr = extensions.Contains("EGL_KHR_swap_buffers_with_damage") &&
+                                                  _egl.IsSwapBuffersWithDamageKhrAvailable;
+                SupportsSwapBuffersWithDamageExt = extensions.Contains("EGL_EXT_swap_buffers_with_damage") &&
+                                                  _egl.IsSwapBuffersWithDamageExtAvailable;
+            }
+            catch
+            {
+                // A supplied display remains the caller's responsibility if construction fails.
+                if (terminateOnFailure)
+                    _egl.Terminate(display);
+                _display = IntPtr.Zero;
+                throw;
+            }
         }
         
         public EglInterface EglInterface => _egl;
