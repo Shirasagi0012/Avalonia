@@ -20,10 +20,23 @@ internal static class SkiaColorFormat
     private static readonly SKColorSpace s_rec2020 =
         SKColorSpace.CreateRgb(SKColorSpaceTransferFn.TwoDotTwo, SKColorSpaceXyz.Rec2020);
 
-    private static readonly SKColorSpace s_rec2020Pq =
-        SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Pq, SKColorSpaceXyz.Rec2020);
+    private static readonly SKColorSpace s_rec2020Pq = CreateRec2020PqColorSpace();
 
     private static readonly Dictionary<double, SKColorSpace> s_scaledScRgb = new();
+
+    private static SKColorSpace CreateRec2020PqColorSpace()
+    {
+        const float pqPeakNits = 10000;
+        const float referenceWhiteNits = 203;
+
+        // Skia m119's PQ curve decodes into units of 10,000 nits. Scale its numerator so the
+        // decoded result is in units of the Wayland PQ reference white instead.
+        var transfer = SKColorSpaceTransferFn.Pq;
+        var numeratorScale = MathF.Pow(pqPeakNits / referenceWhiteNits, 1 / transfer.F);
+        transfer.A *= numeratorScale;
+        transfer.B *= numeratorScale;
+        return SKColorSpace.CreateRgb(transfer, SKColorSpaceXyz.Rec2020);
+    }
 
     /// <summary>
     /// Returns the Skia color space for the given platform color space, or null for

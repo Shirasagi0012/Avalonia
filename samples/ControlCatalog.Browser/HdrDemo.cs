@@ -43,14 +43,15 @@ internal sealed class HdrDemoApp : Application
         string? lastResult = null;
         var probe = new HdrProbe((format, volume, reference, highlight) => Dispatcher.UIThread.Post(() =>
         {
-            var result = FormattableString.Invariant($"Reference: {reference:F3} | Highlight: {highlight:F3} (linear surface values)");
+            var result = FormattableString.Invariant(
+                $"Reference: {reference:F3}× | Highlight: {highlight:F3}× (linear light relative to SDR white)");
             var key = $"{format}|{volume}|{result}";
             if (key == lastResult)
                 return;
             lastResult = key;
             diagnostics.Text = format.IsExtendedRange
-                ? $"Surface: {format} | Extended-range output"
-                : $"Surface: {format} | SDR{(PreferHdr ? " fallback" : " output")}";
+                ? $"Drawing surface: {format} | Extended-range output"
+                : $"Drawing surface: {format} | SDR{(PreferHdr ? " fallback" : " output")}";
             readback.Text = result;
             colorVolume.Text = volume is { } reported
                 ? $"Mapping: {reported.ToneMapping} | Current: {Number(reported.HeadroomRatio)}x | Potential: {Number(reported.MaximumHeadroomRatio)}x | Nits: {reported.LuminanceBasis}"
@@ -257,8 +258,7 @@ internal sealed class HdrProbe : Control
                 var reference = canvas.TotalMatrix.MapPoint(half / 2, 48);
                 var highlight = canvas.TotalMatrix.MapPoint(half + 24, 48);
                 _report(lease.ColorFormat, lease.PreferredColorVolume,
-                    ReadRed(surface, reference, lease.SkColorSpace, lease.ColorFormat.Encoding),
-                    ReadRed(surface, highlight, lease.SkColorSpace, lease.ColorFormat.Encoding));
+                    ReadLinearRed(surface, reference), ReadLinearRed(surface, highlight));
             }
         }
 
@@ -272,16 +272,13 @@ internal sealed class HdrProbe : Control
             paint.Shader = null;
         }
 
-        private static unsafe float ReadRed(SKSurface surface, SKPoint point, SKColorSpace? colorSpace,
-            PlatformPixelEncoding encoding)
+        private static unsafe float ReadLinearRed(SKSurface surface, SKPoint point)
         {
-            var isFloat = encoding == PlatformPixelEncoding.RgbaF16;
-            var info = new SKImageInfo(1, 1, isFloat ? SKColorType.RgbaF16 : SKColorType.Rgba8888,
-                SKAlphaType.Premul, colorSpace);
-            byte* pixel = stackalloc byte[8];
+            var info = new SKImageInfo(1, 1, SKColorType.RgbaF32, SKAlphaType.Premul, s_linear);
+            var pixel = stackalloc float[4];
             if (!surface.ReadPixels(info, (IntPtr)pixel, info.RowBytes, (int)point.X, (int)point.Y))
                 return float.NaN;
-            return isFloat ? (float)*(Half*)pixel : pixel[0] / 255f;
+            return pixel[0];
         }
     }
 }

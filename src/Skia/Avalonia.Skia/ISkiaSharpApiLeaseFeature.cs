@@ -21,20 +21,24 @@ public interface ISkiaSharpApiLease : IDisposable
     ISkiaSharpPlatformGraphicsApiLease? TryLeasePlatformGraphicsApi();
 
     /// <summary>
-    /// The pixel encoding and color space of the surface being drawn into. Use this to decide whether
-    /// wide gamut or extended range colors can be emitted, and to tone map when they can't.
+    /// The pixel encoding and color space of the surface being drawn into. HDR window composition
+    /// uses <see cref="PlatformPixelEncoding.RgbaF16"/> with <see cref="PlatformColorSpace.Srgb"/>,
+    /// even when the platform presents in linear scRGB or PQ. Inspect this format before writing
+    /// raw pixels or choosing a tone-mapping policy.
     /// </summary>
     PlatformSurfaceColorFormat ColorFormat => default;
 
     /// <summary>
-    /// The Skia color space of the surface being drawn into, or null when the surface isn't color managed.
+    /// The destination color space for Skia drawing, or null for an unmanaged surface.
+    /// Tag images and shaders with their source color space so Skia can convert them to this space.
     /// </summary>
     SKColorSpace? SkColorSpace => null;
 
     /// <summary>
-    /// The color volume the platform prefers for the surface being drawn into, or null when the
-    /// platform can't report one. Snapshotted when the frame started, so it stays stable for the
-    /// whole lease.
+    /// The frame's color-volume snapshot, or null if unavailable. In the extended sRGB composition
+    /// layer, SDR reference white is 1 and <see cref="PlatformSurfaceColorVolume.SurfaceNitsPerUnit"/>
+    /// is null. The snapshot retains the platform's presentation information, including headroom,
+    /// tone mapping and native transfer. Use <see cref="ColorFormat"/> for the drawing transfer function.
     /// </summary>
     PlatformSurfaceColorVolume? PreferredColorVolume => null;
 }

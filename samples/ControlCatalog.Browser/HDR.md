@@ -3,15 +3,16 @@
 This fork can reuse its existing HDR rendering infrastructure in Chromium without
 a WebGPU backend or a GPU readback/upload bridge. The path is:
 
-`Skia -> RgbaF16/ScRgbLinear -> WebGL2 RGBA16F/srgb-linear -> browser HDR compositor`
+`Skia composition (RgbaF16/Srgb) → WebGL2 presentation (RGBA16F/srgb-linear) → browser HDR compositor`
 
 `BrowserPlatformOptions.PreferHdr` opts in; it defaults to `false`. The backend
 requires `EXT_color_buffer_float`, `drawingBufferStorage`, linear sRGB output,
 and either `canvas.configureHighDynamicRange({ mode: "extended" })` or the newer
 `gl.drawingBufferToneMapping` API. Successful negotiation reports the actual
-format through both the GL render target and drawing session, so the fork's
-existing Skia/compositor intermediate surfaces also use floating-point color.
-Missing APIs or rejected configurations fall back to the existing SDR format.
+native format through the GL render target and drawing session. Skia blends the
+window into a floating-point extended sRGB layer with SDR reference white at 1,
+then converts it to the canvas's linear sRGB output. Missing APIs or rejected
+configurations fall back to the existing SDR format.
 
 ## Manual Check
 
@@ -20,7 +21,10 @@ Missing APIs or rejected configurations fall back to the existing SDR format.
    `chrome://flags/#enable-experimental-web-platform-features` and relaunch.
 3. Open `http://127.0.0.1:5088/?HdrDemo=true&PreferHdr=true`.
 4. Enable **Explicit client target: 4x** to test above-white input without a headroom reading.
-  Expect `RgbaF16/ScRgbLinear`, reference `1.000`, and highlight `4.000`.
+   Expect the drawing surface `RgbaF16/Srgb`, reference `1.000×`, and a highlight close to `4.000×`.
+   The demo converts the layer to linear light during readback. `avaloniaHdrSurface`
+   identifies the drawing layer. `avaloniaHdrReference` and `avaloniaHdrHighlight`
+   are linear-light multiples of SDR white.
    The right-hand patch should be brighter than the left. Its central rectangle
    stays at reference white. The 1x/2x/4x/8x ramp distinguishes highlight levels
    up to the display's available headroom.
@@ -107,8 +111,11 @@ window-management permission. Previously granted permission is reused without
 a prompt. HTTPS or localhost is required.
 
 The top level exposes the mapping through `IPlatformSurfaceColorVolumeFeature`.
-HDR drawing sessions and Skia leases receive the same synchronized snapshot
-through `PreferredColorVolume`, including on the .NET render worker. Changes
+HDR drawing sessions and Skia leases use the same synchronized presentation
+feedback through `PreferredColorVolume`, including on the .NET render worker.
+In this relative-white path, both report `ReferenceWhiteScale` of 1 and a null
+`SurfaceNitsPerUnit`. The lease's `ColorFormat` identifies its sRGB transfer
+function while the volume's `Transfer` describes the native output. Changes
 to headroom, current screen, display membership, or permission update the
 metadata and raise `PreferredColorVolumeChanged` on the UI thread. SDR render
 sessions and top levels do not report an HDR color volume after SDR fallback.
@@ -124,9 +131,10 @@ limits, browser policy, and display processing. See the [HDR surface API](../../
 
 For content with a known reference white, normalize linear light by that
 content reference white. For example, the nominal HDR/PQ convention uses
-203 nits: `surfaceValue = contentNits / 203`, followed by any chosen tone mapping
-to the available relative headroom. A float16 `ImageData` conversion test in
-Canary confirmed 80/203/406/812-nit PQ samples map to approximately
+203 nits: `relativeLinear = contentNits / 203`, followed by any chosen tone mapping
+to the available relative headroom. Tag those linear values as linear sRGB when
+drawing with Skia. Raw writes into the lease require extended sRGB encoding.
+A float16 `ImageData` conversion test in Canary confirmed 80/203/406/812-nit PQ samples map to approximately
 0.394/1/2/4 in `srgb-linear`. This is source normalization, not calibrated display luminance.
 
 `drawingBufferToneMapping` currently accepts only `standard` and `extended`.
@@ -153,9 +161,10 @@ requires calibration or a native host reporting actual display parameters.
   Normal PNG screenshots also cannot demonstrate HDR brightness. The headless
   software renderer used during development failed to present even a minimal
   float16 WebGL canvas, whereas GPU-backed Wayland Chromium rendered this PoC.
-- Verified with Chromium 153 on AMD/Wayland: 16-bit linear sRGB, 1.0 reference
-  white, and 4.0 highlight in the single-threaded sample. Multithreaded HDR is
-  verified with Canary 156 and the flags above.
+- Before the switch to extended sRGB composition, Chromium 153 on AMD/Wayland
+  presented a 16-bit linear sRGB canvas with 1.0 reference white and a 4.0 highlight
+  in the single-threaded sample. Multithreaded HDR was verified with Canary 156
+  and the flags above.
 
 ## References
 

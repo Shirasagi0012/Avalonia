@@ -1,18 +1,25 @@
 # HDR surface API
 
 The HDR API separates optional luminance information, relative headroom, and tone-mapping
-responsibility. Applications render extended-linear floating-point pixels and select rendering
-policy from the negotiated surface contract, without branching on the operating system.
+responsibility. Applications select rendering policy from the negotiated surface contract and
+use the drawing surface's color space when submitting pixels.
 
 These APIs are unstable. They do not promise source or binary compatibility.
 
 ## Surface contract
 
-`PlatformSurfaceColorFormat` describes the actual pixel representation. The logical HDR drawing
-surface is `RgbaF16/ScRgbLinear`: linear sRGB primaries with meaningful negative and above-one
-components. Native Wayland PQ presentation uses a retained FP16 drawing layer and a final backend
-conversion to PQ. Applications use the format and volume from their rendering session or Skia
-lease, not the requested startup format.
+`PlatformSurfaceColorFormat` describes the actual pixel representation. When the window's native
+presentation target uses linear scRGB or Rec.2020 PQ, Skia composes into a retained
+`RgbaF16/Srgb` layer. This is extended sRGB with the sRGB transfer function and support for
+negative and above-one values. Alpha compositing uses sRGB-encoded components, preserving the
+SDR blending behavior when HDR is enabled. Skia converts the completed layer to the native
+target's color space at presentation.
+
+The Skia lease reports the surface currently being drawn into. In the extended sRGB composition
+layer, `ReferenceWhiteScale` is 1 and `SurfaceNitsPerUnit` is null when a color volume is available.
+The volume retains the platform's presentation information, including headroom, tone mapping and
+`Transfer`. To determine how pixels are encoded in the lease, use `ColorFormat` or `SkColorSpace`.
+Native render sessions continue to report the native target format and white scale.
 
 `IPlatformSurfaceColorVolumeFeature.PreferredColorVolume` reports the presentation contract for
 a top level. Null means no report, not necessarily an SDR display. A non-null report can contain
@@ -55,11 +62,11 @@ public readonly record struct PlatformSurfaceColorVolume(
 
 | Field | Meaning |
 | --- | --- |
-| `PrimaryLuminance` | Native encoding/reference range, if specified. Not panel capability or an extended-linear clipping limit. |
+| `PrimaryLuminance` | Native encoding/reference range, if specified. |
 | `ReferenceWhiteNits` | Native diffuse-white luminance, qualified by `LuminanceBasis`; null if absent. |
 | `TargetLuminance` | Native target or capability luminance, qualified by `LuminanceBasis`; null if absent. It need not be the current brightness grant. |
 | `SurfaceNitsPerUnit` | Fixed or reported absolute input scale where one exists. Null for relative-white paths. An encoding scale is not a display measurement. |
-| `ReferenceWhiteScale` | Diffuse white in extended-linear drawing units, independently reported. Relative-white paths use 1 without needing absolute nits. Not a code value in a nonlinear native PQ buffer. |
+| `ReferenceWhiteScale` | Diffuse white in linear-light units, independently reported. Relative-white paths use 1 without needing absolute nits. Apply the drawing surface's transfer function when encoding raw pixels. |
 | `HeadroomRatio` | Current reported or target-derived headroom relative to diffuse white. Null means unknown; 1 means no current highlight headroom. A nominal-target-derived ratio is not calibrated physical headroom. |
 | `MaximumHeadroomRatio` | Valid native potential headroom, which may exceed current headroom. Falls back to `HeadroomRatio` when no separate valid maximum is available; null only when neither is available. Not a current render limit or a promise that a hint obtains it. |
 | `ToneMapping` | Actual highlight-mapping responsibility of the selected path. |
@@ -103,9 +110,8 @@ surfaces.
 
 - `Client`: fit highlights to the current target. Color conversion and compositing can occur,
   but suitable highlight roll-off is not promised; out-of-range values may be clipped.
-- `Platform`: the selected compositor path adapts highlights. Submit content in the declared
-  linear white scale without also compressing it to the display peak. The curve and quality are
-  platform-defined; this is not a lossless or reference-display guarantee.
+- `Platform`: the selected compositor path adapts highlights using a platform-defined curve.
+  Preserve the source's relative highlights in the drawing surface's white scale.
 - `Unknown`: use a deliberate SDR or user-configured policy; do not assume passthrough or infer
   ownership from the OS name.
 
@@ -125,17 +131,20 @@ Application flow:
    relative-white/SDR presentation path for general UI; raw absolute-input applications may
    deliberately use a known `SurfaceNitsPerUnit` instead.
 
-The Skia backend uses `ReferenceWhiteScale` for ordinary color conversion into extended-linear
-surfaces on every platform. Its conservative drawing fallback for unknown scale is 1; this does
-not convert an unknown mapping into a measured white. Custom draws must avoid applying this scale
-twice when Skia color conversion already applies it. Text on wide gamut surfaces uses grayscale
-antialiasing, because their channels are converted before display and no longer match the panel's
-subpixels.
+For tagged Skia images and shaders, supply the source color space and let Skia convert into the
+lease's color space. For example, use `SKColorSpace.CreateSrgbLinear()` for linear sRGB values
+relative to diffuse white. Skia applies the native white scale when it draws to a linear scRGB
+presentation target. The fallback for an unknown scale is 1. Text on wide gamut surfaces uses
+grayscale antialiasing, because color conversion changes the channels before display.
 
-Decode source material using its source transfer function, not the output's `Transfer`.
-For relative presentation, an absolute source can be normalized by its own declared content white
-(for example `contentNits / contentReferenceWhiteNits`). That content convention does not establish
-display white. Do not PQ-encode pixels written into an extended-linear lease.
+Decode source material using its source transfer function. For relative presentation, normalize
+an absolute source by its declared content white, for example
+`contentNits / contentReferenceWhiteNits`. When writing raw pixels into an `RgbaF16/Srgb` lease,
+encode those relative linear values with the signed sRGB transfer function in sRGB primaries,
+then premultiply RGB by alpha for a premultiplied surface. A 4× neutral highlight has encoded
+components of about 1.825 at full opacity. The final conversion applies the native presentation
+scale, such as `ReferenceWhiteNits / 80` for Windows HDR scRGB. Wayland's Rec.2020 PQ output
+uses a nominal 203-nit reference white, so the layer's 1× and 4× neutrals encode as 203 and 812 nits.
 
 ## Content hints and updates
 
@@ -227,9 +236,9 @@ builder.With(new AvaloniaNativePlatformOptions
 ```
 
 On macOS 10.15 or later, Metal uses `MTLPixelFormatRGBA16Float` and
-`kCGColorSpaceExtendedLinearSRGB`. This single `RgbaF16/ScRgbLinear` drawing surface supports
-SDR sRGB, SDR wide gamut, laptop EDR and HDR-capable external displays together. The system
-selects the physical display encoding; applications do not write PQ or HLG into this surface.
+`kCGColorSpaceExtendedLinearSRGB`. The native `RgbaF16/ScRgbLinear` presentation surface supports
+SDR sRGB, SDR wide gamut, laptop EDR and HDR-capable external displays together. Skia converts
+the extended sRGB composition layer into this surface. The system selects the physical display encoding.
 OpenGL, software and older-system fallbacks remain color-managed SDR. Inspect the session's
 actual format, not just the startup request.
 
@@ -265,7 +274,7 @@ builder.With(new iOSPlatformOptions
 ```
 
 On iOS/iPadOS and Mac Catalyst 16 or later, Metal uses `MTLPixelFormatRGBA16Float` with
-`kCGColorSpaceExtendedLinearSRGB`. As on macOS, the same `RgbaF16/ScRgbLinear` surface holds
+`kCGColorSpaceExtendedLinearSRGB`. As on macOS, the native `RgbaF16/ScRgbLinear` surface holds
 SDR wide gamut and HDR. White is 1; negative and above-one components are meaningful. The default
 false content hint leaves the FP16 format and wide gamut available without requesting extended
 brightness. True requests EDR on the layer; source metadata is normalized and retained but never
@@ -311,8 +320,8 @@ var options = new WaylandPlatformOptions
 | `LinearPerceptual` | Parametric FP16 extended linear | Platform |
 | `WindowsScRgbRelative` | Fixed 80-nit FP16 Windows-scRGB | Client |
 | `WindowsScRgbPerceptual` | Fixed 80-nit FP16 Windows-scRGB | Platform |
-| `PqRelative` | PQ, FP16 preferred with 10-bit fallback; linear drawing layer | Client |
-| `PqPerceptual` | PQ, FP16 preferred with 10-bit fallback; linear drawing layer | Platform |
+| `PqRelative` | Rec.2020 PQ, FP16 preferred with 10-bit fallback | Client |
+| `PqPerceptual` | Rec.2020 PQ, FP16 preferred with 10-bit fallback | Platform |
 | `WideColorGamut` | FP16 gamma 2.2 BT.2020, or Display P3 without BT.2020 | No HDR contract; relative intent when supported |
 | `Sdr` | Untagged standard 8-bit output | No HDR contract; stops negotiation |
 
@@ -388,14 +397,14 @@ does not enable the API-35-gated Avalonia presentation path.
 
 | Environment | `Transfer` | `TransferExponent` |
 | --- | --- | --- |
-| Windows HDR active | `Pq`, describing output, not the linear drawing input | 0 |
+| Windows HDR active | `Pq`, describing display output | 0 |
 | Windows SDR/WCG | `Srgb` | 0 |
 | Android | Mapped preferred wide-gamut color space, otherwise `Unknown` | Native/known exponent for `Power`; 0 otherwise |
 | Browser extended canvas | `Linear`, the browser-side encoding, not a panel EOTF measurement | 0 |
 | Wayland | Mapped `tf_named`, or `Power` from `tf_power`; absent/ICC-only is `Unknown` | Protocol exponent / 10000, or known named power; 0 otherwise |
-| macOS Metal extended-linear | `Linear`, the drawing/layer encoding, not a panel EOTF measurement | 0 |
+| macOS Metal extended-linear | `Linear`, the native Metal layer encoding | 0 |
 | macOS standard/OpenGL/software | `Srgb` | 0 |
-| iOS / iPadOS / Mac Catalyst Metal extended-linear | `Linear`, the drawing/layer encoding, not a panel EOTF measurement | 0 |
+| iOS / iPadOS / Mac Catalyst Metal extended-linear | `Linear`, the native Metal layer encoding | 0 |
 | iOS / iPadOS / Mac Catalyst standard Metal and tvOS Metal | `Srgb` | 0 |
 | iOS / tvOS OpenGL and unsupported HDR backends | No HDR report | No HDR report |
 
@@ -433,7 +442,8 @@ the SDR dmabuf path. `--self-test` changes controls through seven timed steps, v
 and peak values in the drawing surface, and closes with a nonzero exit code on a failed or missing
 set of checks. Negative wide-gamut values are included in the diagnostic readback.
 
-Live validation on KDE/KWin 6.7.4, Mesa 26.1.6, AMD Radeon 8060S, with HDR already enabled:
+Live validation of native presentation before the switch to extended sRGB composition, on
+KDE/KWin 6.7.4, Mesa 26.1.6, AMD Radeon 8060S, with HDR already enabled:
 
 - All six transport/intent candidates negotiated and passed the hint-transition pixel checks.
 - PQ presented BT.2020 PQ natively while drawing remained `RgbaF16/ScRgbLinear`.
@@ -459,7 +469,8 @@ luminance or perceptual mapper quality. SDR screenshots cannot prove HDR brightn
 Android/Windows display transitions, compositor reconnects and multi-monitor behavior still need
 device validation.
 
-Live macOS validation used the native Metal, OpenGL and software renderers on Apple Silicon:
+Live macOS validation before the switch to extended sRGB composition used the native Metal,
+OpenGL and software renderers on Apple Silicon:
 
 - Metal standard, OpenGL fallback and software fallback each passed seven timed SDR pixel checks.
 - Metal extended-linear passed the HDR hint and metadata transitions, including asynchronous

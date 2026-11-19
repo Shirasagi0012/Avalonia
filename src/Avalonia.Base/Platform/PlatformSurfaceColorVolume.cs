@@ -87,7 +87,7 @@ public enum PlatformLuminanceBasis : byte
 
 /// <summary>
 /// The current presentation contract and optional color-volume information for a surface.
-/// Unknown measurements are null and do not imply SDR. Extended-linear input is unchanged.
+/// Unknown measurements are null and do not imply SDR.
 /// </summary>
 /// <param name="PrimaryLuminance">The native encoding's luminance range, if specified.</param>
 /// <param name="ReferenceWhiteNits">Native diffuse-white luminance, qualified by <see cref="LuminanceBasis"/>.</param>
@@ -105,8 +105,8 @@ public readonly record struct PlatformSurfaceColorVolume(
     double? SurfaceNitsPerUnit = null)
 {
     /// <summary>
-    /// Diffuse white in extended-linear drawing units, reported independently of absolute
-    /// luminance. This is not a code value in a nonlinear native presentation buffer.
+    /// Diffuse white in linear-light units, reported independently of absolute luminance.
+    /// For nonlinear surfaces, apply the surface's transfer function when encoding pixel values.
     /// </summary>
     public double? ReferenceWhiteScale { get; init; }
 

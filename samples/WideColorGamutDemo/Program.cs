@@ -381,16 +381,27 @@ internal sealed class ColorProbe : Control
 
             if (DumpRequested)
             {
-                if (lease.PreferredColorVolume != _expectedColorVolume)
+                var expectedVolume = _expectedColorVolume;
+                var readbackColorSpace = lease.SkColorSpace;
+                if (lease.ColorFormat is { ColorSpace: PlatformColorSpace.Srgb, IsExtendedRange: true })
+                {
+                    if (expectedVolume is { } preferredVolume)
+                        expectedVolume = preferredVolume with { ReferenceWhiteScale = 1, SurfaceNitsPerUnit = null };
+                    // The peak is a ratio of linear light levels, even on an sRGB-encoded layer.
+                    readbackColorSpace = s_srgbLinear;
+                }
+
+                if (lease.PreferredColorVolume != expectedVolume)
                     return;
 
                 DumpRequested = false;
                 HasDumped = true;
-                Dump(lease, canvas, headroom);
+                Dump(lease, canvas, headroom, readbackColorSpace);
             }
         }
 
-        private static void Dump(ISkiaSharpApiLease lease, SKCanvas canvas, double headroom)
+        private static void Dump(ISkiaSharpApiLease lease, SKCanvas canvas, double headroom,
+            SKColorSpace? readbackColorSpace)
         {
             Console.WriteLine("[probe] ---------------- surface diagnostics ----------------");
             Console.WriteLine($"[probe] Avalonia color format : {lease.ColorFormat}");
@@ -425,15 +436,15 @@ internal sealed class ColorProbe : Control
                               ReadPixel(surface, (int)hdr.X, (int)hdr.Y, lease.SkColorSpace));
 
             var white = canvas.TotalMatrix.MapPoint(Gap + Patch / 2f, Gap + 3 * (Patch + Gap) + Patch / 2f);
-            var whiteValue = ReadRed(surface, white, lease.SkColorSpace);
-            var peakValue = ReadRed(surface, hdr, lease.SkColorSpace);
+            var whiteValue = ReadRed(surface, white, readbackColorSpace);
+            var peakValue = ReadRed(surface, hdr, readbackColorSpace);
             var expectedWhite = lease.ColorFormat.IsExtendedRange ? lease.PreferredColorVolume?.ReferenceWhiteScale ?? 1 : 1;
             var expectedPeak = expectedWhite * headroom;
             var valid = Math.Abs(whiteValue - expectedWhite) < 0.025 && Math.Abs(peakValue - expectedPeak) < 0.05;
             Interlocked.Increment(ref Program.Checks);
             if (!valid)
                 Interlocked.Increment(ref Program.Failures);
-            Console.WriteLine($"[probe] pixel check: {(valid ? "PASS" : "FAIL")}; expected white={expectedWhite:F3}, peak={expectedPeak:F3}; actual white={whiteValue:F3}, peak={peakValue:F3}");
+            Console.WriteLine($"[probe] linear-light pixel check: {(valid ? "PASS" : "FAIL")}; expected white={expectedWhite:F3}, peak={expectedPeak:F3}; actual white={whiteValue:F3}, peak={peakValue:F3}");
 
             Console.WriteLine("[probe] -----------------------------------------------------");
         }
@@ -475,9 +486,8 @@ internal sealed class ColorProbe : Control
 
         private static string ReadPixel(SKSurface surface, int x, int y, SKColorSpace? colorSpace)
         {
-            // Reading as float into the surface's own color space avoids any conversion, so the
-            // numbers below are exactly what the compositor receives. Premul is used because
-            // unpremultiplying makes Skia clamp the result into [0, 1].
+            // Read the drawing surface's stored values as floats. Use premul to avoid Skia clamping
+            // the result into [0, 1] when unpremultiplying.
             var info = new SKImageInfo(1, 1, SKColorType.RgbaF32, SKAlphaType.Premul, colorSpace);
             var buffer = Marshal.AllocHGlobal(info.BytesSize);
             try

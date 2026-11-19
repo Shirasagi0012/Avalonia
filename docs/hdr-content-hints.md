@@ -127,8 +127,8 @@ The provider must be safe to evaluate on the render thread without blocking. Sou
 requests remain independent. Without an output provider, source metadata supplies the description.
 
 Parametric linear/PQ descriptions can carry source mastering luminance and content light level.
-The backend rescales authored nits into the selected description's reference-white scale, keeping
-the existing extended-linear drawing input. Metadata-only changes replace the per-surface native
+The backend rescales authored nits into the selected description's reference-white scale without
+changing the extended sRGB composition layer. Metadata-only changes replace the per-surface native
 description; a round trip establishes it before use. Unavailable/rejected metadata uses the prepared
 default description. Linear and PQ have separate SDR and HDR descriptions with explicit MaxCLL;
 unknown HDR assumes a 1,000-nit source at 203-nit white, while known potential headroom supplies

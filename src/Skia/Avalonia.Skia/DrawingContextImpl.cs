@@ -92,8 +92,7 @@ namespace Avalonia.Skia
             public ISkiaGpu? Gpu;
 
             /// <summary>
-            /// Pixel encoding and color space of the target surface. PQ composition layers use
-            /// FP16 scRGB; other intermediate surfaces inherit their parent's format.
+            /// Pixel encoding and color space of the target surface as seen by drawing operations.
             /// </summary>
             public PlatformSurfaceColorFormat ColorFormat;
 
@@ -1617,11 +1616,14 @@ namespace Avalonia.Skia
         /// <returns></returns>
         private SurfaceRenderTarget CreateRenderTarget(PixelSize pixelSize, bool isLayer, bool useScaledDrawing, PixelFormat? format = null)
         {
-            var useLinearLayer = isLayer && _colorFormat.ColorSpace == PlatformColorSpace.Rec2020Pq;
-            var colorFormat = useLinearLayer
-                ? new PlatformSurfaceColorFormat(PlatformPixelEncoding.RgbaF16, PlatformColorSpace.ScRgbLinear)
+            var useExtendedSrgbLayer = isLayer &&
+                _colorFormat.ColorSpace is PlatformColorSpace.ScRgbLinear or PlatformColorSpace.Rec2020Pq;
+            var colorFormat = useExtendedSrgbLayer
+                ? new PlatformSurfaceColorFormat(PlatformPixelEncoding.RgbaF16, PlatformColorSpace.Srgb)
                 : _colorFormat;
-            var colorVolume = useLinearLayer && _preferredColorVolume is { } volume
+
+            // Draw relative to SDR white in the layer. The final draw maps white to the output's scale.
+            var colorVolume = useExtendedSrgbLayer && _preferredColorVolume is { } volume
                 ? volume with { SurfaceNitsPerUnit = null, ReferenceWhiteScale = 1 }
                 : _preferredColorVolume;
 
@@ -1637,12 +1639,13 @@ namespace Avalonia.Skia
                 GrContext = _grContext,
                 Gpu = _gpu,
                 Session = _session,
-                DisableManualFbo = !isLayer || useLinearLayer,
+                // The backend's manual FBO inherits the output session's format.
+                DisableManualFbo = !isLayer || useExtendedSrgbLayer,
                 UseScaledDrawing = useScaledDrawing
             };
 
             return new SurfaceRenderTarget(createInfo);
-        }        
+        }
 
         /// <summary>
         /// Skia cached paint state.

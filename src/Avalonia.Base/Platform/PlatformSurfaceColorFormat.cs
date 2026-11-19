@@ -16,7 +16,8 @@ public enum PlatformColorSpace : byte
     Unmanaged = 0,
 
     /// <summary>
-    /// sRGB primaries with the sRGB transfer function.
+    /// sRGB primaries with the sRGB transfer function. Floating-point surfaces can represent
+    /// negative and above-white values using the extended sRGB transfer function.
     /// </summary>
     Srgb,
 
@@ -91,13 +92,14 @@ public readonly record struct PlatformSurfaceColorFormat(
     /// Whether channel values outside of <c>[0, 1]</c> are meaningful on this surface, i.e. whether
     /// colors outside of the sRGB gamut and above the SDR white level can be expressed.
     /// </summary>
-    public bool IsExtendedRange => ColorSpace == PlatformColorSpace.ScRgbLinear;
+    public bool IsExtendedRange => ColorSpace == PlatformColorSpace.ScRgbLinear
+        || (ColorSpace == PlatformColorSpace.Srgb && Encoding == PlatformPixelEncoding.RgbaF16);
 
     /// <summary>
     /// Whether this format can display colors outside of the sRGB gamut.
     /// </summary>
-    public bool IsWideGamut => ColorSpace is PlatformColorSpace.DisplayP3 or PlatformColorSpace.Rec2020
-        or PlatformColorSpace.Rec2020Pq or PlatformColorSpace.ScRgbLinear;
+    public bool IsWideGamut => IsExtendedRange || ColorSpace is PlatformColorSpace.DisplayP3
+        or PlatformColorSpace.Rec2020 or PlatformColorSpace.Rec2020Pq;
 
     public override string ToString() => $"{Encoding}/{ColorSpace}";
 }
