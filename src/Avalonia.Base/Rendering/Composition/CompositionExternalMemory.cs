@@ -34,8 +34,12 @@ public interface ICompositionGpuInterop
     CompositionGpuImportedImageSynchronizationCapabilities GetSynchronizationCapabilities(string imageHandleType);
     
     /// <summary>
-    /// Asynchronously imports a texture. The returned object is immediately usable.
+    /// Asynchronously imports a texture. Use <see cref="ICompositionGpuImportedObject.ImportCompleted"/>
+    /// to observe completion of the import.
     /// </summary>
+    /// <exception cref="NotSupportedException">
+    /// The FP16 or color-tagged import is unsupported. Avalonia has not retained or imported the handle.
+    /// </exception>
     ICompositionImportedGpuImage ImportImage(IPlatformHandle handle,
         PlatformGraphicsExternalImageProperties properties);
 

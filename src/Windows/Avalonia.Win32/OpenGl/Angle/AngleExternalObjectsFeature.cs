@@ -86,6 +86,13 @@ internal class AngleExternalObjectsFeature : IGlContextExternalObjectsFeature, I
                     _device.OpenSharedResource(handle.Handle, &guid) :
                     _device1.OpenSharedResource1(handle.Handle, &guid);
             using var texture = opened.QueryInterface<ID3D11Texture2D>();
+            if (properties.Format == PlatformGraphicsExternalImageFormat.R16G16B16A16Float)
+            {
+                using var surface = texture.QueryInterface<IDXGISurface>();
+                if (surface.Desc.Format != DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT)
+                    throw new ArgumentException("The shared D3D11 texture does not have the requested FP16 format.", nameof(properties));
+            }
+
             return new AngleExternalMemoryD3D11Texture2D(_context, texture, properties);
         }
     }

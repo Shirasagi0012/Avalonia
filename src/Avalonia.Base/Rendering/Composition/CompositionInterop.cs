@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Platform;
 
@@ -35,6 +36,20 @@ internal class CompositionInterop : ICompositionGpuInterop
     public ICompositionImportedGpuImage ImportImage(IPlatformHandle handle,
         PlatformGraphicsExternalImageProperties properties)
     {
+        var isFp16 = properties.Format == PlatformGraphicsExternalImageFormat.R16G16B16A16Float;
+        if (isFp16 || properties.ColorSpace != PlatformColorSpace.Unmanaged)
+        {
+            var handleType = handle.HandleDescriptor;
+            if (!isFp16 || properties.ColorSpace != PlatformColorSpace.ScRgbLinear ||
+                handleType is not (KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureGlobalSharedHandle or
+                    KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle) ||
+                !SupportedImageHandleTypes.Contains(handleType))
+            {
+                throw new NotSupportedException(
+                    "Color-tagged and FP16 textures require a supported D3D11 shared handle with FP16 linear scRGB pixels.");
+            }
+        }
+
         handle = _externalObjectsWithHandleWrap?.WrapImageHandleOnAnyThread(handle, properties) ?? handle;
         return new CompositionImportedGpuImage(_compositor, _context, _externalObjects,
             () => _externalObjects.ImportImage(handle, properties), handle);

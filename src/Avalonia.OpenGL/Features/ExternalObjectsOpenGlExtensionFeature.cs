@@ -155,6 +155,10 @@ public class ExternalObjectsOpenGlExtensionFeature : IGlContextExternalObjectsFe
 
         if (handleDescriptor == KnownPlatformGraphicsExternalImageHandleTypes.VulkanOpaquePosixFileDescriptor)
         {
+            // ImportMemoryFdEXT takes ownership of the file descriptor on success.
+            if (properties.Format == PlatformGraphicsExternalImageFormat.R16G16B16A16Float)
+                throw new NotSupportedException("Importing FP16 textures from POSIX file descriptors is not supported.");
+
             while (_context.GlInterface.GetError() != 0)
             {
                 //Skip existing errors

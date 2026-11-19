@@ -26,7 +26,9 @@ internal class AngleExternalMemoryD3D11Texture2D : IGlExternalImageTexture
         _mutex = _texture2D.QueryInterface<IDXGIKeyedMutex>();
         Properties = props;
 
-        InternalFormat = GL_RGBA8;
+        InternalFormat = props.Format == PlatformGraphicsExternalImageFormat.R16G16B16A16Float
+            ? GL_RGBA16F
+            : GL_RGBA8;
 
         var attrs = stackalloc[]
         {

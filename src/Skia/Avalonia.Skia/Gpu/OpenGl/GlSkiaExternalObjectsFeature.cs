@@ -122,29 +122,23 @@ internal class GlSkiaImportedImage : IPlatformRenderInterfaceImportedImage
         _sharedTexture?.Dispose(_gpu.GlContext);
     }
 
-    SKColorType ConvertColorType(PlatformGraphicsExternalImageFormat format) =>
-        format switch
-        {
-            PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm => SKColorType.Bgra8888,
-            PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm => SKColorType.Rgba8888,
-            _ => SKColorType.Rgba8888
-        };
-
-    SKImage? TryCreateImage(int target, int textureId, int format, int width, int height, bool topLeft)
+    SKImage? TryCreateImage(int target, int textureId, int format, int width, int height, bool topLeft,
+        SKColorSpace? colorSpace)
     {
         var origin = topLeft ? GRSurfaceOrigin.TopLeft : GRSurfaceOrigin.BottomLeft;
+        var colorType = format == GL_RGBA16F ? SKColorType.RgbaF16 : SKColorType.Rgba8888;
 
         using var texture = new GRBackendTexture(width, height, false,
             new GRGlTextureInfo((uint)target, (uint)textureId, (uint)format));
 
-        var image = SKImage.FromAdoptedTexture(_gpu.GrContext, texture, origin, SKColorType.Rgba8888);
-        if (image is not null)
+        var image = SKImage.FromAdoptedTexture(_gpu.GrContext, texture, origin, colorType, SKAlphaType.Premul, colorSpace);
+        if (image is not null || colorType == SKColorType.RgbaF16)
             return image;
 
         using var unformatted = new GRBackendTexture(width, height, false,
             new GRGlTextureInfo((uint)target, (uint)textureId));
 
-        return SKImage.FromAdoptedTexture(_gpu.GrContext, unformatted, origin, SKColorType.Rgba8888);
+        return SKImage.FromAdoptedTexture(_gpu.GrContext, unformatted, origin, colorType, SKAlphaType.Premul, colorSpace);
     }
 
     IBitmapImpl TakeSnapshot()
@@ -155,10 +149,11 @@ internal class GlSkiaImportedImage : IPlatformRenderInterfaceImportedImage
         var textureId = _image?.TextureId ?? _sharedTexture!.TextureId;
         var topLeft = _image?.Properties.TopLeftOrigin ?? false;
         var textureType = _image?.TextureType ?? GL_TEXTURE_2D;
+        var colorSpace = _image?.Properties.ColorSpace.ToSkColorSpace();
 
         var context = _gpu.GlContext;
         var snapshotTextureId = CopyToNewTexture(textureType, textureId, internalFormat, width, height);
-        var snapshotImage = TryCreateImage(textureType, snapshotTextureId, internalFormat, width, height, topLeft);
+        var snapshotImage = TryCreateImage(textureType, snapshotTextureId, internalFormat, width, height, topLeft, colorSpace);
 
         if (snapshotImage is null)
         {
@@ -270,6 +265,18 @@ internal class GlSkiaImportedImage : IPlatformRenderInterfaceImportedImage
 
         using var _ = _gpu.EnsureCurrent();
 
+        var isFloat = internalFormat == GL_RGBA16F;
+        if (isFloat)
+        {
+            // Errors left by other users of the context do not belong to this copy.
+            int error;
+            while ((error = gl.GetError()) != GL_NO_ERROR)
+            {
+                if (error == GL_CONTEXT_LOST)
+                    throw new OpenGlException("The OpenGL context was lost before copying the imported FP16 texture.");
+            }
+        }
+
         // Snapshot current values
         gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, out var oldFbo);
         gl.GetIntegerv(GL_SCISSOR_TEST, out var oldScissorTest);
@@ -282,20 +289,35 @@ internal class GlSkiaImportedImage : IPlatformRenderInterfaceImportedImage
         // Create destination texture
         var destTextureId = gl.GenTexture();
         gl.BindTexture(textureType, destTextureId);
-        gl.TexImage2D(textureType, 0, internalFormat, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, IntPtr.Zero);
+        try
+        {
+            if (isFloat && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                throw new OpenGlException("The imported FP16 texture cannot be used as a framebuffer attachment.");
 
-        // Copy
-        gl.CopyTexSubImage2D(textureType, 0, 0, 0, 0, 0, width, height);
+            var dataType = isFloat ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
+            gl.TexImage2D(textureType, 0, internalFormat, width, height, 0, GL_RGBA, dataType, IntPtr.Zero);
+            gl.CopyTexSubImage2D(textureType, 0, 0, 0, 0, 0, width, height);
+            if (isFloat)
+            {
+                var error = gl.GetError();
+                if (error != GL_NO_ERROR)
+                    throw new OpenGlException($"Copying the imported FP16 texture failed (0x{error:X}).");
+            }
 
-        // Flush
-        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, textureType, 0, 0);
-        gl.Flush();
-
-        // Restore old values
-        gl.BindFramebuffer(GL_FRAMEBUFFER, oldFbo);
-        if (oldScissorTest != 0)
-            gl.Enable(GL_SCISSOR_TEST);
-
-        return destTextureId;
+            gl.Flush();
+            return destTextureId;
+        }
+        catch
+        {
+            gl.DeleteTexture(destTextureId);
+            throw;
+        }
+        finally
+        {
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, textureType, 0, 0);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, oldFbo);
+            if (oldScissorTest != 0)
+                gl.Enable(GL_SCISSOR_TEST);
+        }
     }
 }

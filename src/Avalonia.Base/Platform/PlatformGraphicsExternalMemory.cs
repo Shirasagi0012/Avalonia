@@ -10,6 +10,14 @@ public record struct PlatformGraphicsExternalImageProperties
     public bool TopLeftOrigin { get; set; }
 
     /// <summary>
+    /// Source color space for composition imports. Use <see cref="PlatformColorSpace.Unmanaged"/>
+    /// for existing 8-bit formats to retain the backend's default interpretation.
+    /// Windows ANGLE supports <see cref="PlatformColorSpace.ScRgbLinear"/> for FP16 D3D11
+    /// shared textures. A value of <c>1.0</c> represents SDR reference white, and RGB is premultiplied by alpha.
+    /// </summary>
+    public PlatformColorSpace ColorSpace { get; set; }
+
+    /// <summary>
     /// Properties of the Vulkan memory backing the imported image, used by Vulkan and OpenGL (EXT_external_objects) importers.
     /// </summary>
     public PlatformGraphicsExternalImageVulkanProperties? VulkanProperties { get; set; }
@@ -80,7 +88,8 @@ public record struct PlatformGraphicsExternalImageDmaBufProperties
 public enum PlatformGraphicsExternalImageFormat
 {
     R8G8B8A8UNorm,
-    B8G8R8A8UNorm
+    B8G8R8A8UNorm,
+    R16G16B16A16Float
 }
 
 /// <summary>

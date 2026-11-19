@@ -33,7 +33,6 @@ public class D3DMemoryHelper
         };
 
         ComPtr<ID3D11Device> device = default;
-        ComPtr<ID3D11DeviceContext> context = default;
         D3DFeatureLevel actualFeatureLevel;
         ThrowHResult(d3d11.CreateDevice(
             adapter,
@@ -45,7 +44,7 @@ public class D3DMemoryHelper
             D3D11.SdkVersion,
             device.GetAddressOf(),
             &actualFeatureLevel,
-            context.GetAddressOf()));
+            null));
 
         return device;
     }
