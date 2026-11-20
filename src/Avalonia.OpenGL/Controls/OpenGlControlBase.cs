@@ -29,15 +29,6 @@ namespace Avalonia.OpenGL.Controls
     /// </remarks>
     public abstract class OpenGlControlBase : Control
     {
-        /// <summary>
-        /// Defines the <see cref="ActiveColorFormat"/> property.
-        /// </summary>
-        [Unstable]
-        public static readonly DirectProperty<OpenGlControlBase, PlatformSurfaceColorFormat> ActiveColorFormatProperty =
-            AvaloniaProperty.RegisterDirect<OpenGlControlBase, PlatformSurfaceColorFormat>(
-                nameof(ActiveColorFormat),
-                o => o.ActiveColorFormat);
-
         private CompositionSurfaceVisual? _visual;
         private readonly Action _update;
         private bool _updateQueued;
@@ -46,7 +37,6 @@ namespace Avalonia.OpenGL.Controls
         private Compositor? _compositor;
         private int _generation;
         private PlatformSurfaceColorFormat _requestedColorFormat;
-        private PlatformSurfaceColorFormat _activeColorFormat;
 
         [MemberNotNullWhen(true, nameof(_resources))]
         private bool IsInitializedSuccessfully => _initialization is { Status: TaskStatus.RanToCompletion, Result: true };
@@ -63,6 +53,10 @@ namespace Avalonia.OpenGL.Controls
         /// <see cref="PlatformSurfaceColorFormat.Unmanaged"/>; check <see cref="ActiveColorFormat"/> inside
         /// <see cref="OnOpenGlRender"/> to match the actual framebuffer format.
         /// </summary>
+        /// <remarks>
+        /// For explicit FP16 formats, write RGB in the active color space and premultiply it by alpha.
+        /// An RGB value of 1.0 at full opacity represents SDR reference white.
+        /// </remarks>
         [Unstable]
         protected PlatformSurfaceColorFormat RequestedColorFormat
         {
@@ -77,14 +71,12 @@ namespace Avalonia.OpenGL.Controls
         }
 
         /// <summary>
-        /// Gets the pixel encoding and color space currently used for the control's OpenGL framebuffer.
+        /// Gets the pixel encoding and color space of the most recently prepared OpenGL framebuffer.
+        /// Returns <see cref="PlatformSurfaceColorFormat.Unmanaged"/> before the first frame or after
+        /// the OpenGL resources have been released.
         /// </summary>
         [Unstable]
-        public PlatformSurfaceColorFormat ActiveColorFormat
-        {
-            get => _activeColorFormat;
-            private set => SetAndRaise(ActiveColorFormatProperty, ref _activeColorFormat, value);
-        }
+        public PlatformSurfaceColorFormat ActiveColorFormat { get; private set; }
         
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenGlControlBase"/> class.
@@ -155,6 +147,7 @@ namespace Avalonia.OpenGL.Controls
             _initialization = null;
             _resources?.DisposeAsync();
             _resources = null;
+            ActiveColorFormat = PlatformSurfaceColorFormat.Unmanaged;
             OnOpenGlLost();
         }
 
@@ -206,9 +199,11 @@ namespace Avalonia.OpenGL.Controls
             if(!EnsureInitialized())
                 return;
             var activeFormat = _resources.ResolveColorFormat(_requestedColorFormat);
-            ActiveColorFormat = activeFormat;
             using (_resources.BeginDraw(GetPixelSize(source), activeFormat))
+            {
+                ActiveColorFormat = activeFormat;
                 OnOpenGlRender(_resources.Context.GlInterface, _resources.Fbo);
+            }
         }
 
         private async Task<bool> InitializeAsync()

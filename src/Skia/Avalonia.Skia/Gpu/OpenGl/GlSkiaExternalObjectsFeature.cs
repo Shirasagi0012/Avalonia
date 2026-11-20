@@ -149,11 +149,12 @@ internal class GlSkiaImportedImage : IPlatformRenderInterfaceImportedImage
         var textureId = _image?.TextureId ?? _sharedTexture!.TextureId;
         var topLeft = _image?.Properties.TopLeftOrigin ?? false;
         var textureType = _image?.TextureType ?? GL_TEXTURE_2D;
-        var colorSpace = (_image?.Properties.ColorSpace ?? _sharedTexture!.ColorFormat.ColorSpace).ToSkColorSpace();
+        var sourceColorSpace = _image?.Properties.ColorSpace ?? _sharedTexture!.ColorFormat.ColorSpace;
 
         var context = _gpu.GlContext;
         var snapshotTextureId = CopyToNewTexture(textureType, textureId, internalFormat, width, height);
-        var snapshotImage = TryCreateImage(textureType, snapshotTextureId, internalFormat, width, height, topLeft, colorSpace);
+        var snapshotImage = TryCreateImage(textureType, snapshotTextureId, internalFormat, width, height, topLeft,
+            sourceColorSpace.ToSkColorSpace());
 
         if (snapshotImage is null)
         {
@@ -177,7 +178,7 @@ internal class GlSkiaImportedImage : IPlatformRenderInterfaceImportedImage
             {
                 snapshotImage.Dispose();
             }
-        });
+        }, sourceColorSpace);
 
         _gpu.GrContext.Flush();
         context.GlInterface.Flush();

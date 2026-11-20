@@ -4,29 +4,31 @@ using Avalonia.OpenGL;
 using Avalonia.OpenGL.Surfaces;
 using Avalonia.Platform;
 using static Avalonia.OpenGL.GlConsts;
+using Vector4 = System.Numerics.Vector4;
 
 namespace Avalonia.Skia.RenderTests;
 
 /// <summary>
-/// An offscreen GL surface that renders into an FBO and reads the pixels back
-/// into a writeable bitmap at the end of each rendering session.
+/// An offscreen GL surface that reads pixels back at the end of each rendering session.
 /// </summary>
 internal class FboReadbackGlPlatformSurface : IGlPlatformSurface
 {
     private readonly IWriteableBitmapImpl _bitmap;
     private readonly double _scaling;
     private readonly PlatformSurfaceColorFormat _colorFormat;
+    private readonly Vector4[]? _floatPixels;
 
     public FboReadbackGlPlatformSurface(IWriteableBitmapImpl bitmap, double scaling,
-        PlatformSurfaceColorFormat colorFormat = default)
+        PlatformSurfaceColorFormat colorFormat = default, Vector4[]? floatPixels = null)
     {
         _bitmap = bitmap;
         _scaling = scaling;
         _colorFormat = colorFormat;
+        _floatPixels = floatPixels;
     }
 
     public IGlPlatformSurfaceRenderTarget CreateGlRenderTarget(IGlContext context) =>
-        new RenderTarget(context, _bitmap, _scaling, _colorFormat);
+        new RenderTarget(context, _bitmap, _scaling, _colorFormat, _floatPixels);
 
     private class RenderTarget : IGlPlatformSurfaceRenderTarget
     {
@@ -35,18 +37,20 @@ internal class FboReadbackGlPlatformSurface : IGlPlatformSurface
         private readonly IWriteableBitmapImpl _bitmap;
         private readonly double _scaling;
         private readonly PlatformSurfaceColorFormat _colorFormat;
+        private readonly Vector4[]? _floatPixels;
         private int _fbo;
         private int _color;
         private int _depthStencil;
         private PixelSize _size;
 
         public RenderTarget(IGlContext context, IWriteableBitmapImpl bitmap, double scaling,
-            PlatformSurfaceColorFormat colorFormat)
+            PlatformSurfaceColorFormat colorFormat, Vector4[]? floatPixels)
         {
             _context = context;
             _bitmap = bitmap;
             _scaling = scaling;
             _colorFormat = colorFormat;
+            _floatPixels = floatPixels;
         }
 
         public PlatformSurfaceColorFormat ColorFormat => _colorFormat;
@@ -81,7 +85,8 @@ internal class FboReadbackGlPlatformSurface : IGlPlatformSurface
 
             _color = gl.GenRenderbuffer();
             gl.BindRenderbuffer(GL_RENDERBUFFER, _color);
-            gl.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, size.Width, size.Height);
+            var colorStorage = _colorFormat.Encoding == PlatformPixelEncoding.RgbaF16 ? GL_RGBA16F : GL_RGBA8;
+            gl.RenderbufferStorage(GL_RENDERBUFFER, colorStorage, size.Width, size.Height);
             gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, _color);
 
             var success = false;
@@ -146,6 +151,16 @@ internal class FboReadbackGlPlatformSurface : IGlPlatformSurface
         {
             var gl = _context.GlInterface;
             gl.BindFramebuffer(GL_FRAMEBUFFER, _fbo);
+            if (_floatPixels != null)
+            {
+                unsafe
+                {
+                    fixed (Vector4* pixels = _floatPixels)
+                        gl.ReadPixels(0, 0, _size.Width, _size.Height, GL_RGBA, GL_FLOAT, (nint)pixels);
+                }
+                return;
+            }
+
             using (var fb = _bitmap.Lock())
             {
                 var tightStride = _size.Width * 4;

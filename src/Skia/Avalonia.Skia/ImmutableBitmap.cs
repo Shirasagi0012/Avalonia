@@ -12,9 +12,11 @@ namespace Avalonia.Skia
     /// </summary>
     internal class ImmutableBitmap : IDrawableBitmapImpl, IReadableBitmapImpl
     {
+        private static readonly Lazy<SKColorFilter> s_linearToSrgb = new(SKColorFilter.CreateLinearToSrgbGamma);
         private readonly SKImage _image;
         private readonly SKBitmap? _bitmap;
         private readonly Action? _customImageDispose = null;
+        private readonly PlatformColorSpace _sourceColorSpace;
 
         /// <summary>
         /// Create immutable bitmap from given stream.
@@ -40,10 +42,12 @@ namespace Avalonia.Skia
             }
         }
 
-        public ImmutableBitmap(SKImage image, Action? customImageDispose = null)
+        public ImmutableBitmap(SKImage image, Action? customImageDispose = null,
+            PlatformColorSpace sourceColorSpace = PlatformColorSpace.Unmanaged)
         {
             _image = image;
             _customImageDispose = customImageDispose;
+            _sourceColorSpace = sourceColorSpace;
             PixelSize = new PixelSize(image.Width, image.Height);
             Dpi = new Vector(96, 96);
         }
@@ -184,7 +188,24 @@ namespace Avalonia.Skia
         /// <inheritdoc />
         public void Draw(DrawingContextImpl context, SKRect sourceRect, SKRect destRect, SKSamplingOptions samplingOptions, SKPaint paint)
         {
-            context.Canvas.DrawImage(_image, sourceRect, destRect, samplingOptions, paint);
+            if (_sourceColorSpace != PlatformColorSpace.ScRgbLinear || _image.ColorType != SKColorType.RgbaF16 ||
+                context.ColorFormat.ColorSpace != PlatformColorSpace.Unmanaged)
+            {
+                context.Canvas.DrawImage(_image, sourceRect, destRect, samplingOptions, paint);
+                return;
+            }
+
+            // An unmanaged canvas skips image color space conversion but expects sRGB values for legacy blending.
+            var previousFilter = paint.ColorFilter;
+            try
+            {
+                paint.ColorFilter = s_linearToSrgb.Value;
+                context.Canvas.DrawImage(_image, sourceRect, destRect, samplingOptions, paint);
+            }
+            finally
+            {
+                paint.ColorFilter = previousFilter;
+            }
         }
 
         public PixelFormat? Format => _bitmap?.ColorType.ToAvalonia();
