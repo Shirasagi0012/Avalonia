@@ -1,5 +1,6 @@
 using System;
 using Avalonia.Metadata;
+using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
 
 namespace Avalonia.OpenGL;
@@ -48,4 +49,29 @@ public interface ICompositionGlContext : IAsyncDisposable
     /// <exception cref="ArgumentNullException"><paramref name="surface"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is empty or negative.</exception>
     ICompositionGlTexture CreateTexture(CompositionDrawingSurface surface, PixelSize size);
+
+    /// <summary>
+    /// Returns whether textures can be created with the specified <paramref name="colorFormat"/>.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The context has been disposed.</exception>
+    [Unstable]
+    bool IsColorFormatSupported(PlatformSurfaceColorFormat colorFormat);
+
+    /// <summary>
+    /// Creates a texture with the specified options that can be used to update a
+    /// <see cref="CompositionDrawingSurface"/> instance.
+    /// </summary>
+    /// <param name="surface">The surface that will be updated by the texture. Must belong to <see cref="Compositor"/>.</param>
+    /// <param name="size">The pixel size of the texture.</param>
+    /// <param name="options">Texture creation options including the desired color format.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The context is no longer valid for interop or the surface belongs to a different compositor.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The context has been disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="surface"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is empty or negative.</exception>
+    /// <exception cref="NotSupportedException">The requested color format is not supported by this context.</exception>
+    [Unstable]
+    ICompositionGlTexture CreateTexture(CompositionDrawingSurface surface, PixelSize size,
+        CompositionGlTextureOptions options);
 }

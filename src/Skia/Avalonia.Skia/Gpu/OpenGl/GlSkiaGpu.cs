@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Avalonia.Logging;
 using Avalonia.OpenGL;
@@ -18,6 +19,8 @@ namespace Avalonia.Skia
         public GRContext GrContext => _grContext;
         public IGlContext GlContext => _glContext;
         private readonly List<Action> _postDisposeCallbacks = new();
+        private readonly bool _supportsFp16SharedTextures;
+        private readonly ConditionalWeakTable<IGlContext, StrongBox<bool>> _fp16ContextSupportCache = new();
         private bool? _canCreateSurfaces;
         private readonly IExternalObjectsRenderInterfaceContextFeature? _externalObjectsFeature;
 
@@ -50,6 +53,7 @@ namespace Avalonia.Skia
 
                 context.TryGetFeature<IGlContextExternalObjectsFeature>(out var externalObjects);
                 _externalObjectsFeature = new GlSkiaExternalObjectsFeature(this, externalObjects);
+                _supportsFp16SharedTextures = CheckFp16ColorBufferSupport(context);
             }
         }
 
@@ -139,10 +143,71 @@ namespace Avalonia.Skia
         public IGlContext? CreateSharedContext(IEnumerable<GlVersion>? preferredVersions = null) =>
             _glContext.CreateSharedContext(preferredVersions);
 
-        public ICompositionImportableOpenGlSharedTexture CreateSharedTextureForComposition(IGlContext context, PixelSize size)
+        private static bool CheckFp16ColorBufferSupport(IGlContext context)
+        {
+            if (context.Version.Type == GlProfileType.OpenGL)
+            {
+                if (context.Version.Major >= 3)
+                    return true;
+
+                var extensions = context.GlInterface.GetExtensions();
+                return extensions.Contains("GL_ARB_texture_float")
+                    && extensions.Contains("GL_ARB_color_buffer_float");
+            }
+
+            if (context.Version.Type == GlProfileType.OpenGLES && context.Version.Major >= 3)
+            {
+                var extensions = context.GlInterface.GetExtensions();
+                return extensions.Contains("GL_EXT_color_buffer_float")
+                    || extensions.Contains("GL_EXT_color_buffer_half_float");
+            }
+
+            return false;
+        }
+
+        private bool IsFp16ColorBufferSupported(IGlContext context)
+        {
+            if (!_supportsFp16SharedTextures || context.IsLost)
+                return false;
+
+            if (_fp16ContextSupportCache.TryGetValue(context, out var cached))
+                return cached.Value;
+
+            bool supported;
+            using (context.EnsureCurrent())
+                supported = CheckFp16ColorBufferSupport(context);
+
+            _fp16ContextSupportCache.AddOrUpdate(context, new StrongBox<bool>(supported));
+            return supported;
+        }
+
+        public bool IsSharedTextureColorFormatSupported(IGlContext context, PlatformSurfaceColorFormat colorFormat)
+        {
+            if (!context.IsSharedWith(_glContext) || context.IsLost)
+                return false;
+
+            if (colorFormat == PlatformSurfaceColorFormat.Unmanaged ||
+                (colorFormat.Encoding == PlatformPixelEncoding.Default &&
+                 colorFormat.ColorSpace == PlatformColorSpace.Srgb))
+                return true;
+
+            if (colorFormat.Encoding == PlatformPixelEncoding.RgbaF16 &&
+                colorFormat.ColorSpace is PlatformColorSpace.ScRgbLinear or PlatformColorSpace.Srgb)
+                return IsFp16ColorBufferSupported(context);
+
+            return false;
+        }
+
+        public ICompositionImportableOpenGlSharedTexture CreateSharedTextureForComposition(IGlContext context, PixelSize size) =>
+            CreateSharedTextureForComposition(context, size, PlatformSurfaceColorFormat.Unmanaged);
+
+        public ICompositionImportableOpenGlSharedTexture CreateSharedTextureForComposition(
+            IGlContext context, PixelSize size, PlatformSurfaceColorFormat colorFormat)
         {
             if (!context.IsSharedWith(_glContext))
                 throw new InvalidOperationException("Contexts do not belong to the same share group");
+            if (!IsSharedTextureColorFormatSupported(context, colorFormat))
+                throw new NotSupportedException($"Color format {colorFormat} is not supported for shared composition textures.");
             
             using (context.EnsureCurrent())
             {
@@ -150,20 +215,24 @@ namespace Avalonia.Skia
                 gl.GetIntegerv(GL_TEXTURE_BINDING_2D, out int oldTexture);
                 var tex = gl.GenTexture();
 
-                var format = context.Version.Type == GlProfileType.OpenGLES && context.Version.Major == 2
-                    ? GL_RGBA
-                    : GL_RGBA8;
+                var isFp16 = colorFormat.Encoding == PlatformPixelEncoding.RgbaF16;
+                var format = isFp16
+                    ? GL_RGBA16F
+                    : context.Version.Type == GlProfileType.OpenGLES && context.Version.Major == 2
+                        ? GL_RGBA
+                        : GL_RGBA8;
+                var pixelType = isFp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
                 
                 gl.BindTexture(GL_TEXTURE_2D, tex);
                 gl.TexImage2D(GL_TEXTURE_2D, 0,
                     format, size.Width, size.Height,
-                    0, GL_RGBA, GL_UNSIGNED_BYTE, IntPtr.Zero);
+                    0, GL_RGBA, pixelType, IntPtr.Zero);
 
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 gl.BindTexture(GL_TEXTURE_2D, oldTexture);
                 
-                return new GlSkiaSharedTextureForComposition(context, tex, format, size);
+                return new GlSkiaSharedTextureForComposition(context, tex, format, size, colorFormat);
             }
         }
 

@@ -3,6 +3,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Logging;
+using Avalonia.Metadata;
+using Avalonia.Platform;
 using Avalonia.Rendering;
 using Avalonia.Rendering.Composition;
 using Avalonia.VisualTree;
@@ -27,6 +29,15 @@ namespace Avalonia.OpenGL.Controls
     /// </remarks>
     public abstract class OpenGlControlBase : Control
     {
+        /// <summary>
+        /// Defines the <see cref="ActiveColorFormat"/> property.
+        /// </summary>
+        [Unstable]
+        public static readonly DirectProperty<OpenGlControlBase, PlatformSurfaceColorFormat> ActiveColorFormatProperty =
+            AvaloniaProperty.RegisterDirect<OpenGlControlBase, PlatformSurfaceColorFormat>(
+                nameof(ActiveColorFormat),
+                o => o.ActiveColorFormat);
+
         private CompositionSurfaceVisual? _visual;
         private readonly Action _update;
         private bool _updateQueued;
@@ -34,6 +45,8 @@ namespace Avalonia.OpenGL.Controls
         private OpenGlControlBaseResources? _resources;
         private Compositor? _compositor;
         private int _generation;
+        private PlatformSurfaceColorFormat _requestedColorFormat;
+        private PlatformSurfaceColorFormat _activeColorFormat;
 
         [MemberNotNullWhen(true, nameof(_resources))]
         private bool IsInitializedSuccessfully => _initialization is { Status: TaskStatus.RanToCompletion, Result: true };
@@ -42,6 +55,36 @@ namespace Avalonia.OpenGL.Controls
         /// Gets the OpenGL version information for the current context.
         /// </summary>
         protected GlVersion GlVersion => _resources?.Context.Version ?? default;
+
+        /// <summary>
+        /// Gets or sets the requested pixel encoding and color space for the control's OpenGL framebuffer.
+        /// Defaults to <see cref="PlatformSurfaceColorFormat.Unmanaged"/>.
+        /// If the active OpenGL context does not support the requested format, the control falls back to
+        /// <see cref="PlatformSurfaceColorFormat.Unmanaged"/>; check <see cref="ActiveColorFormat"/> inside
+        /// <see cref="OnOpenGlRender"/> to match the actual framebuffer format.
+        /// </summary>
+        [Unstable]
+        protected PlatformSurfaceColorFormat RequestedColorFormat
+        {
+            get => _requestedColorFormat;
+            set
+            {
+                if (_requestedColorFormat == value)
+                    return;
+                _requestedColorFormat = value;
+                RequestNextFrameRendering();
+            }
+        }
+
+        /// <summary>
+        /// Gets the pixel encoding and color space currently used for the control's OpenGL framebuffer.
+        /// </summary>
+        [Unstable]
+        public PlatformSurfaceColorFormat ActiveColorFormat
+        {
+            get => _activeColorFormat;
+            private set => SetAndRaise(ActiveColorFormatProperty, ref _activeColorFormat, value);
+        }
         
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenGlControlBase"/> class.
@@ -77,6 +120,7 @@ namespace Avalonia.OpenGL.Controls
             _resources?.DisposeAsync();
             _resources = null;
             _initialization = null;
+            ActiveColorFormat = PlatformSurfaceColorFormat.Unmanaged;
         }
 
         /// <inheritdoc/>
@@ -161,7 +205,9 @@ namespace Avalonia.OpenGL.Controls
                 return;
             if(!EnsureInitialized())
                 return;
-            using (_resources.BeginDraw(GetPixelSize(source)))
+            var activeFormat = _resources.ResolveColorFormat(_requestedColorFormat);
+            ActiveColorFormat = activeFormat;
+            using (_resources.BeginDraw(GetPixelSize(source), activeFormat))
                 OnOpenGlRender(_resources.Context.GlInterface, _resources.Fbo);
         }
 

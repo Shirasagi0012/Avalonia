@@ -40,18 +40,21 @@ internal class AngleExternalObjectsFeature : IGlContextExternalObjectsFeature, I
     public IReadOnlyList<PlatformGraphicsExternalImageFormat> GetSupportedFormatsForExternalMemoryType(string type) =>
         new[]
         {
-            PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm
+            PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm,
+            PlatformGraphicsExternalImageFormat.R16G16B16A16Float
         };
 
     public unsafe IGlExportableExternalImageTexture CreateImage(string type, PixelSize size, 
         PlatformGraphicsExternalImageFormat format)
     {
-        if (format != PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm)
-            throw new NotSupportedException("Unsupported external memory format");
+        var fmt = format switch
+        {
+            PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm => DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM,
+            PlatformGraphicsExternalImageFormat.R16G16B16A16Float => DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT,
+            _ => throw new NotSupportedException("Unsupported external memory format")
+        };
         using (_context.EnsureCurrent())
         {
-            var fmt = DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM;
-
             var desc = new D3D11_TEXTURE2D_DESC
             {
                 Format = fmt,

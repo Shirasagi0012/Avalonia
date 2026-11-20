@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
+using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
 
 namespace Avalonia.OpenGL;
@@ -30,7 +32,34 @@ internal sealed class CompositionGlContext : ICompositionGlContext
 
     public bool IsValidForInterop => !_disposed && !GlContext.IsLost && !_interop.IsLost;
 
-    public ICompositionGlTexture CreateTexture(CompositionDrawingSurface surface, PixelSize size)
+    public bool IsColorFormatSupported(PlatformSurfaceColorFormat colorFormat)
+    {
+        Compositor.Dispatcher.VerifyAccess();
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(ICompositionGlContext));
+        if (!IsValidForInterop)
+            return false;
+
+        if (_sharingFeature != null)
+            return _sharingFeature.IsSharedTextureColorFormatSupported(GlContext, colorFormat);
+
+        if (colorFormat == PlatformSurfaceColorFormat.Unmanaged)
+            return true;
+
+        return colorFormat.Encoding == PlatformPixelEncoding.RgbaF16
+            && colorFormat.ColorSpace is PlatformColorSpace.ScRgbLinear or PlatformColorSpace.Srgb
+            && _externalObjects != null
+            && _externalObjects
+                .GetSupportedFormatsForExternalMemoryType(
+                    KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureGlobalSharedHandle)
+                .Contains(PlatformGraphicsExternalImageFormat.R16G16B16A16Float);
+    }
+
+    public ICompositionGlTexture CreateTexture(CompositionDrawingSurface surface, PixelSize size) =>
+        CreateTexture(surface, size, default);
+
+    public ICompositionGlTexture CreateTexture(CompositionDrawingSurface surface, PixelSize size,
+        CompositionGlTextureOptions options)
     {
         if (surface == null)
             throw new ArgumentNullException(nameof(surface));
@@ -43,10 +72,13 @@ internal sealed class CompositionGlContext : ICompositionGlContext
             throw new InvalidOperationException("The surface belongs to a different Compositor");
         if (size.Width < 1 || size.Height < 1)
             throw new ArgumentOutOfRangeException(nameof(size));
+        if (!IsColorFormatSupported(options.ColorFormat))
+            throw new NotSupportedException($"Color format {options.ColorFormat} is not supported by this context.");
 
         CompositionGlTexture texture = _sharingFeature != null
-            ? new SharedCompositionGlTexture(this, _sharingFeature, _interop, surface, size)
-            : new ExternalImageCompositionGlTexture(this, _externalObjects!, _interop, surface, size);
+            ? new SharedCompositionGlTexture(this, _sharingFeature, _interop, surface, size, options.ColorFormat)
+            : new ExternalImageCompositionGlTexture(this, _externalObjects!, _interop, surface, size,
+                options.ColorFormat);
         _textures.Add(texture);
         return texture;
     }

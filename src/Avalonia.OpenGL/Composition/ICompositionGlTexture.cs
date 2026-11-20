@@ -1,13 +1,14 @@
 using System;
 using System.Threading.Tasks;
 using Avalonia.Metadata;
+using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
 
 namespace Avalonia.OpenGL;
 
 /// <summary>
 /// A texture that can be drawn to by user code and presented to a <see cref="CompositionDrawingSurface"/>.
-/// Create instances via <see cref="ICompositionGlContext.CreateTexture"/>.
+/// Create instances via <see cref="ICompositionGlContext.CreateTexture(CompositionDrawingSurface, PixelSize)"/>.
 /// </summary>
 /// <remarks>
 /// All members can only be used on the thread the associated <see cref="Compositor"/> belongs to.
@@ -19,6 +20,12 @@ public interface ICompositionGlTexture : IAsyncDisposable
     /// The pixel size of the texture.
     /// </summary>
     PixelSize Size { get; }
+
+    /// <summary>
+    /// The pixel encoding and color space of the texture.
+    /// </summary>
+    [Unstable]
+    PlatformSurfaceColorFormat ColorFormat { get; }
 
     /// <summary>
     /// Returns true when the texture can be drawn to: there is no active lease and the last

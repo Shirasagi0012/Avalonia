@@ -15,15 +15,18 @@ internal class FboReadbackGlPlatformSurface : IGlPlatformSurface
 {
     private readonly IWriteableBitmapImpl _bitmap;
     private readonly double _scaling;
+    private readonly PlatformSurfaceColorFormat _colorFormat;
 
-    public FboReadbackGlPlatformSurface(IWriteableBitmapImpl bitmap, double scaling)
+    public FboReadbackGlPlatformSurface(IWriteableBitmapImpl bitmap, double scaling,
+        PlatformSurfaceColorFormat colorFormat = default)
     {
         _bitmap = bitmap;
         _scaling = scaling;
+        _colorFormat = colorFormat;
     }
 
     public IGlPlatformSurfaceRenderTarget CreateGlRenderTarget(IGlContext context) =>
-        new RenderTarget(context, _bitmap, _scaling);
+        new RenderTarget(context, _bitmap, _scaling, _colorFormat);
 
     private class RenderTarget : IGlPlatformSurfaceRenderTarget
     {
@@ -31,17 +34,22 @@ internal class FboReadbackGlPlatformSurface : IGlPlatformSurface
         private readonly IGlContext _context;
         private readonly IWriteableBitmapImpl _bitmap;
         private readonly double _scaling;
+        private readonly PlatformSurfaceColorFormat _colorFormat;
         private int _fbo;
         private int _color;
         private int _depthStencil;
         private PixelSize _size;
 
-        public RenderTarget(IGlContext context, IWriteableBitmapImpl bitmap, double scaling)
+        public RenderTarget(IGlContext context, IWriteableBitmapImpl bitmap, double scaling,
+            PlatformSurfaceColorFormat colorFormat)
         {
             _context = context;
             _bitmap = bitmap;
             _scaling = scaling;
+            _colorFormat = colorFormat;
         }
+
+        public PlatformSurfaceColorFormat ColorFormat => _colorFormat;
 
         public void Dispose()
         {
@@ -180,6 +188,7 @@ internal class FboReadbackGlPlatformSurface : IGlPlatformSurface
             public IGlContext Context => _target._context;
             public PixelSize Size => _target._size;
             public double Scaling => _target._scaling;
+            public PlatformSurfaceColorFormat ColorFormat => _target._colorFormat;
 
             // The FBO is never presented anywhere, so we get to pick the orientation that
             // makes glReadPixels return rows in top-down order.

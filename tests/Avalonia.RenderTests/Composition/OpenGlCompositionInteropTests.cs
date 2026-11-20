@@ -32,7 +32,8 @@ public class OpenGlCompositionInteropTests : TestBase
         public CompositingRenderer Renderer { get; }
         public IWriteableBitmapImpl Bitmap { get; }
 
-        public CompositorScaffolding(Control content, IPlatformGraphics gpu, PixelSize pixelSize)
+        public CompositorScaffolding(Control content, IPlatformGraphics gpu, PixelSize pixelSize,
+            PlatformSurfaceColorFormat surfaceColorFormat = default)
         {
             _gpu = gpu;
             var factory = AvaloniaLocator.Current.GetRequiredService<IPlatformRenderInterface>();
@@ -41,7 +42,7 @@ public class OpenGlCompositionInteropTests : TestBase
             Compositor = new Compositor(RenderLoop.FromTimer(Timer), gpu, true,
                 new DispatcherCompositorScheduler(), true, Dispatcher.UIThread);
             IPlatformRenderSurface surface = gpu is Avalonia.OpenGL.Egl.EglPlatformGraphics
-                ? new FboReadbackGlPlatformSurface(Bitmap, 1)
+                ? new FboReadbackGlPlatformSurface(Bitmap, 1, surfaceColorFormat)
                 : new VulkanReadbackPlatformSurface(Bitmap, 1);
             Root = new TestRenderRoot(1, null!);
             Renderer = new CompositingRenderer(Root, Compositor, () => new[] { surface });
@@ -334,11 +335,21 @@ public class OpenGlCompositionInteropTests : TestBase
     private class ClearColorGlControl : OpenGlControlBase
     {
         public int RenderCount;
+        public float ClearR;
+        public float ClearG = 1;
+        public float ClearB;
+        public float ClearA = 1;
+
+        public PlatformSurfaceColorFormat DesiredColorFormat
+        {
+            get => RequestedColorFormat;
+            set => RequestedColorFormat = value;
+        }
 
         protected override void OnOpenGlRender(GlInterface gl, int fb)
         {
             RenderCount++;
-            gl.ClearColor(0, 1, 0, 1);
+            gl.ClearColor(ClearR, ClearG, ClearB, ClearA);
             gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         }
     }
@@ -362,9 +373,110 @@ public class OpenGlCompositionInteropTests : TestBase
         }
 
         Assert.Equal(((byte)0, (byte)255, (byte)0, (byte)255), pixel);
+        Assert.Equal(PlatformSurfaceColorFormat.Unmanaged, control.ActiveColorFormat);
         Assert.True(control.RenderCount > 0);
 
         // Detach triggers the cleanup path
+        scaffolding.Root.Child = null;
+        for (var c = 0; c < 10; c++)
+            scaffolding.Pump();
+    }
+
+    [Fact]
+    public void Create_Texture_Supports_Fp16_Color_Formats_And_Rejects_Unsupported()
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+            return;
+        var host = new Border { Width = 100, Height = 100 };
+        var colorManagedSurface = new PlatformSurfaceColorFormat(PlatformPixelEncoding.Default, PlatformColorSpace.Srgb);
+        using var scaffolding = new CompositorScaffolding(host, MesaSoftwareRenderer.Gl, new PixelSize(100, 100),
+            colorManagedSurface);
+        var context = scaffolding.CreateGlContext();
+        var surface = scaffolding.Compositor.CreateDrawingSurface();
+        AttachSurfaceVisual(scaffolding, host, surface, new Size(100, 100));
+
+        var unsupported = new PlatformSurfaceColorFormat(PlatformPixelEncoding.RgbaF16, PlatformColorSpace.Rec2020Pq);
+        Assert.False(context.IsColorFormatSupported(unsupported));
+        Assert.Throws<NotSupportedException>(() =>
+            context.CreateTexture(surface, new PixelSize(64, 64),
+                new CompositionGlTextureOptions { ColorFormat = unsupported }));
+
+        var linearFormat = new PlatformSurfaceColorFormat(PlatformPixelEncoding.RgbaF16, PlatformColorSpace.ScRgbLinear);
+        var extendedSrgbFormat = new PlatformSurfaceColorFormat(PlatformPixelEncoding.RgbaF16, PlatformColorSpace.Srgb);
+        if (context.IsColorFormatSupported(linearFormat))
+        {
+            Assert.True(context.IsColorFormatSupported(extendedSrgbFormat));
+
+            // Linear 0.214 encodes to ~0.50 (128/255) in sRGB.
+            var linearTexture = context.CreateTexture(surface, new PixelSize(64, 64),
+                new CompositionGlTextureOptions { ColorFormat = linearFormat });
+            Assert.Equal(linearFormat, linearTexture.ColorFormat);
+            ClearTexture(context, linearTexture, 0.214f, 0f, 0f, 1f, out var presentLinear);
+            scaffolding.WaitFor(presentLinear);
+            var linearPixel = scaffolding.GetPixel(50, 50);
+            Assert.InRange(linearPixel.R, 120, 136);
+            Assert.Equal(0, linearPixel.G);
+            Assert.Equal(255, linearPixel.A);
+
+            var srgbTexture = context.CreateTexture(surface, new PixelSize(64, 64),
+                new CompositionGlTextureOptions { ColorFormat = extendedSrgbFormat });
+            Assert.Equal(extendedSrgbFormat, srgbTexture.ColorFormat);
+            ClearTexture(context, srgbTexture, 0f, 0.5f, 0f, 1f, out var presentSrgb);
+            scaffolding.WaitFor(presentSrgb);
+            var srgbPixel = scaffolding.GetPixel(50, 50);
+            Assert.Equal(0, srgbPixel.R);
+            Assert.InRange(srgbPixel.G, 120, 136);
+            Assert.Equal(255, srgbPixel.A);
+
+            scaffolding.WaitFor(linearTexture.DisposeAsync());
+            scaffolding.WaitFor(srgbTexture.DisposeAsync());
+        }
+
+        surface.Dispose();
+        scaffolding.WaitFor(context.DisposeAsync());
+    }
+
+    [Fact]
+    public void OpenGlControlBase_Supports_RequestedColorFormat_And_Fallback()
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+            return;
+
+        var linearFormat = new PlatformSurfaceColorFormat(PlatformPixelEncoding.RgbaF16, PlatformColorSpace.ScRgbLinear);
+        var control = new ClearColorGlControl
+        {
+            Width = 100,
+            Height = 100,
+            ClearR = 0.214f,
+            ClearG = 0f,
+            ClearB = 0f,
+            DesiredColorFormat = linearFormat
+        };
+        using var scaffolding = new CompositorScaffolding(control, MesaSoftwareRenderer.Gl, new PixelSize(100, 100));
+
+        for (var c = 0; c < 100 && control.RenderCount == 0; c++)
+        {
+            scaffolding.Pump();
+            scaffolding.GetPixel(50, 50);
+        }
+
+        Assert.True(control.RenderCount > 0);
+        Assert.True(control.ActiveColorFormat == linearFormat ||
+                    control.ActiveColorFormat == PlatformSurfaceColorFormat.Unmanaged);
+
+        // Switching to an unsupported format falls back gracefully to Unmanaged.
+        var previousRenders = control.RenderCount;
+        control.DesiredColorFormat = new PlatformSurfaceColorFormat(
+            PlatformPixelEncoding.RgbaF16, PlatformColorSpace.Rec2020Pq);
+        for (var c = 0; c < 100 && control.RenderCount == previousRenders; c++)
+        {
+            scaffolding.Pump();
+            scaffolding.GetPixel(50, 50);
+        }
+
+        Assert.True(control.RenderCount > previousRenders);
+        Assert.Equal(PlatformSurfaceColorFormat.Unmanaged, control.ActiveColorFormat);
+
         scaffolding.Root.Child = null;
         for (var c = 0; c < 10; c++)
             scaffolding.Pump();

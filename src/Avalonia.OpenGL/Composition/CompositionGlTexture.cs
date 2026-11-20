@@ -14,12 +14,13 @@ internal abstract class CompositionGlTexture : ICompositionGlTexture
     private bool _disposed;
 
     protected CompositionGlTexture(CompositionGlContext owner, ICompositionGpuInterop interop,
-        CompositionDrawingSurface surface, PixelSize size)
+        CompositionDrawingSurface surface, PixelSize size, PlatformSurfaceColorFormat colorFormat)
     {
         Owner = owner;
         Interop = interop;
         Surface = surface;
         Size = size;
+        ColorFormat = colorFormat;
     }
 
     protected CompositionGlContext Owner { get; }
@@ -27,6 +28,8 @@ internal abstract class CompositionGlTexture : ICompositionGlTexture
     protected CompositionDrawingSurface Surface { get; }
 
     public PixelSize Size { get; }
+
+    public PlatformSurfaceColorFormat ColorFormat { get; }
 
     public bool IsReadyForDraw =>
         !_disposed
@@ -193,10 +196,11 @@ internal sealed class SharedCompositionGlTexture : CompositionGlTexture
 
     public SharedCompositionGlTexture(CompositionGlContext owner,
         IOpenGlTextureSharingRenderInterfaceContextFeature sharingFeature,
-        ICompositionGpuInterop interop, CompositionDrawingSurface surface, PixelSize size)
-        : base(owner, interop, surface, size)
+        ICompositionGpuInterop interop, CompositionDrawingSurface surface, PixelSize size,
+        PlatformSurfaceColorFormat colorFormat)
+        : base(owner, interop, surface, size, colorFormat)
     {
-        _texture = sharingFeature.CreateSharedTextureForComposition(owner.GlContext, size);
+        _texture = sharingFeature.CreateSharedTextureForComposition(owner.GlContext, size, colorFormat);
     }
 
     protected override CompositionGlTextureInfo GetTextureInfo() =>
@@ -225,12 +229,16 @@ internal sealed class ExternalImageCompositionGlTexture : CompositionGlTexture
 
     public ExternalImageCompositionGlTexture(CompositionGlContext owner,
         IGlContextExternalObjectsFeature externalObjects,
-        ICompositionGpuInterop interop, CompositionDrawingSurface surface, PixelSize size)
-        : base(owner, interop, surface, size)
+        ICompositionGpuInterop interop, CompositionDrawingSurface surface, PixelSize size,
+        PlatformSurfaceColorFormat colorFormat)
+        : base(owner, interop, surface, size, colorFormat)
     {
+        var format = colorFormat.Encoding == PlatformPixelEncoding.RgbaF16
+            ? PlatformGraphicsExternalImageFormat.R16G16B16A16Float
+            : PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm;
         _texture = externalObjects.CreateImage(
             KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureGlobalSharedHandle,
-            size, PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm);
+            size, format);
     }
 
     protected override CompositionGlTextureInfo GetTextureInfo() =>
@@ -243,7 +251,7 @@ internal sealed class ExternalImageCompositionGlTexture : CompositionGlTexture
     protected override void PresentGlCore() => _texture.ReleaseKeyedMutex(1);
 
     protected override ICompositionImportedGpuImage Import() =>
-        Interop.ImportImage(_texture.GetHandle(), _texture.Properties);
+        Interop.ImportImage(_texture.GetHandle(), _texture.Properties with { ColorSpace = ColorFormat.ColorSpace });
 
     protected override Task UpdateSurface(ICompositionImportedGpuImage imported) =>
         Surface.UpdateWithKeyedMutexAsync(imported, 1, 0);

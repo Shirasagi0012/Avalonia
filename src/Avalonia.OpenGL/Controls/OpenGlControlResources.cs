@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Avalonia.Logging;
+using Avalonia.Platform;
 using Avalonia.Reactive;
 using Avalonia.Rendering.Composition;
 using static Avalonia.OpenGL.GlConsts;
@@ -11,6 +12,7 @@ internal sealed class OpenGlControlBaseResources : IAsyncDisposable
     private int _depthBuffer;
     public int Fbo { get; private set; }
     private PixelSize _depthBufferSize;
+    private PlatformSurfaceColorFormat? _lastFallbackWarningFormat;
     public CompositionDrawingSurface Surface { get; }
     private readonly CompositionOpenGlSwapchain _swapchain;
     private readonly ICompositionGlContext _compositionContext;
@@ -26,6 +28,26 @@ internal sealed class OpenGlControlBaseResources : IAsyncDisposable
         using (Context.MakeCurrent())
             Fbo = Context.GlInterface.GenFramebuffer();
         _swapchain = new CompositionOpenGlSwapchain(context, surface);
+    }
+
+    public PlatformSurfaceColorFormat ResolveColorFormat(PlatformSurfaceColorFormat requestedColorFormat)
+    {
+        if (requestedColorFormat == PlatformSurfaceColorFormat.Unmanaged ||
+            _compositionContext.IsColorFormatSupported(requestedColorFormat))
+        {
+            _lastFallbackWarningFormat = null;
+            return requestedColorFormat;
+        }
+
+        if (_lastFallbackWarningFormat != requestedColorFormat)
+        {
+            _lastFallbackWarningFormat = requestedColorFormat;
+            Logger.TryGet(LogEventLevel.Warning, "OpenGL")?.Log("OpenGlControlBase",
+                "Requested color format {ColorFormat} is not supported; falling back to Unmanaged.",
+                requestedColorFormat);
+        }
+
+        return PlatformSurfaceColorFormat.Unmanaged;
     }
 
     private void UpdateDepthRenderbuffer(PixelSize size)
@@ -47,7 +69,7 @@ internal sealed class OpenGlControlBaseResources : IAsyncDisposable
         _depthBufferSize = size;
     }
 
-    public IDisposable BeginDraw(PixelSize size)
+    public IDisposable BeginDraw(PixelSize size, PlatformSurfaceColorFormat colorFormat)
     {
         var restoreContext = Context.EnsureCurrent();
         CompositionOpenGlSwapchain.Lease? lease = null;
@@ -58,7 +80,7 @@ internal sealed class OpenGlControlBaseResources : IAsyncDisposable
             gl.BindFramebuffer(GL_FRAMEBUFFER, Fbo);
             UpdateDepthRenderbuffer(size);
 
-            lease = _swapchain.BeginDraw(size, out var texture);
+            lease = _swapchain.BeginDraw(size, colorFormat, out var texture);
             gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture.Target, texture.TextureId, 0);
 
             var status = gl.CheckFramebufferStatus(GL_FRAMEBUFFER);

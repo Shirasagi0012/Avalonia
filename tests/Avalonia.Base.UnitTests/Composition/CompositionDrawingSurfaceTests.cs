@@ -72,7 +72,7 @@ public class CompositionDrawingSurfaceTests : ScopedTestBase
         PlatformColorSpace.ScRgbLinear, true)]
     [InlineData(ImageHandleTypes.D3D11TextureGlobalSharedHandle, ImageFormat.R16G16B16A16Float,
         PlatformColorSpace.Unmanaged, true)]
-    [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float, PlatformColorSpace.Srgb, true)]
+    [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float, PlatformColorSpace.DisplayP3, true)]
     [InlineData(ImageHandleTypes.VulkanOpaquePosixFileDescriptor, ImageFormat.R16G16B16A16Float,
         PlatformColorSpace.ScRgbLinear, true)]
     [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float,
@@ -95,7 +95,10 @@ public class CompositionDrawingSurfaceTests : ScopedTestBase
     [Theory]
     [InlineData(ImageHandleTypes.D3D11TextureGlobalSharedHandle, ImageFormat.R16G16B16A16Float,
         PlatformColorSpace.ScRgbLinear)]
+    [InlineData(ImageHandleTypes.D3D11TextureGlobalSharedHandle, ImageFormat.R16G16B16A16Float,
+        PlatformColorSpace.Srgb)]
     [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float, PlatformColorSpace.ScRgbLinear)]
+    [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float, PlatformColorSpace.Srgb)]
     [InlineData(ImageHandleTypes.IOSurfaceRef, ImageFormat.B8G8R8A8UNorm, PlatformColorSpace.Unmanaged)]
     public void Import_Image_Passes_Supported_Color_Space_And_Format_Combinations_To_The_Backend(
         string handleType, ImageFormat format, PlatformColorSpace colorSpace)

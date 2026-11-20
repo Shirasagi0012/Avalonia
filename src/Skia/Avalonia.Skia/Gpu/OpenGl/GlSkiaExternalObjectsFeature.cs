@@ -149,7 +149,7 @@ internal class GlSkiaImportedImage : IPlatformRenderInterfaceImportedImage
         var textureId = _image?.TextureId ?? _sharedTexture!.TextureId;
         var topLeft = _image?.Properties.TopLeftOrigin ?? false;
         var textureType = _image?.TextureType ?? GL_TEXTURE_2D;
-        var colorSpace = _image?.Properties.ColorSpace.ToSkColorSpace();
+        var colorSpace = (_image?.Properties.ColorSpace ?? _sharedTexture!.ColorFormat.ColorSpace).ToSkColorSpace();
 
         var context = _gpu.GlContext;
         var snapshotTextureId = CopyToNewTexture(textureType, textureId, internalFormat, width, height);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
 
 namespace Avalonia.OpenGL.Controls;
@@ -23,7 +24,7 @@ internal sealed class CompositionOpenGlSwapchain : IAsyncDisposable
         _surface = surface;
     }
 
-    private Entry? CleanupAndFindNextEntry(PixelSize size)
+    private Entry? CleanupAndFindNextEntry(PixelSize size, PlatformSurfaceColorFormat colorFormat)
     {
         Entry? firstFound = null;
         var foundMultiple = false;
@@ -32,7 +33,7 @@ internal sealed class CompositionOpenGlSwapchain : IAsyncDisposable
         {
             var entry = _entries[c];
             var ready = entry.Texture.IsReadyForDraw;
-            var matches = entry.Texture.Size == size;
+            var matches = entry.Texture.Size == size && entry.Texture.ColorFormat == colorFormat;
             var broken = entry.LastPresent is { IsCompleted: true, Status: not TaskStatus.RanToCompletion };
             if (broken || (!matches && ready))
             {
@@ -54,12 +55,16 @@ internal sealed class CompositionOpenGlSwapchain : IAsyncDisposable
         return foundMultiple ? firstFound : null;
     }
 
-    public Lease BeginDraw(PixelSize size, out CompositionGlTextureInfo textureInfo)
+    public Lease BeginDraw(PixelSize size, PlatformSurfaceColorFormat colorFormat, out CompositionGlTextureInfo textureInfo)
     {
-        var entry = CleanupAndFindNextEntry(size);
+        var entry = CleanupAndFindNextEntry(size, colorFormat);
         if (entry == null)
         {
-            entry = new Entry { Texture = _context.CreateTexture(_surface, size) };
+            entry = new Entry
+            {
+                Texture = _context.CreateTexture(_surface, size,
+                    new CompositionGlTextureOptions { ColorFormat = colorFormat })
+            };
             _entries.Add(entry);
         }
 
