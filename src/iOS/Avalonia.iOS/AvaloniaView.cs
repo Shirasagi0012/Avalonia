@@ -142,13 +142,6 @@ namespace Avalonia.iOS
         }
 
         /// <inheritdoc />
-        public override void MovedToWindow()
-        {
-            base.MovedToWindow();
-            _metalSurface?.UpdateScreen();
-        }
-
-        /// <inheritdoc />
         public override bool CanBecomeFirstResponder => true;
 
         /// <inheritdoc />
@@ -466,6 +459,7 @@ namespace Avalonia.iOS
         public override void MovedToWindow()
         {
             base.MovedToWindow();
+            _metalSurface?.UpdateScreen();
 #if !TVOS
             DisplayLinkTimer.WarnIfLimitedTo60Hz(Window?.WindowScene?.Screen);
 #endif
