@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia.Logging;
 using Avalonia.Platform;
 using static Avalonia.OpenGL.Egl.EglConsts;
@@ -9,6 +10,7 @@ namespace Avalonia.OpenGL.Egl;
 
 internal partial class EglExternalObjectsFeature
 {
+    private const uint DrmFormatAbgr16161616F = 0x48344241; // DRM fourcc 'AB4H', RGBA half-floats in memory.
     private bool _dmaBufSupported;
     private bool _hasModifiers;
     private bool _dmaBufFormatsQueried;
@@ -41,12 +43,35 @@ internal partial class EglExternalObjectsFeature
         }
     }
 
-    private static IReadOnlyList<PlatformGraphicsExternalImageFormat> GetSupportedDmaBufImageFormats() =>
-        new[]
-        {
-            PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm,
-            PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm
-        };
+    private IReadOnlyList<PlatformGraphicsExternalImageFormat> GetSupportedDmaBufImageFormats()
+    {
+        if (SupportedDmaBufFormats?.Any(pair => pair.Format == DrmFormatAbgr16161616F) == true)
+            return
+            [
+                PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm,
+                PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm,
+                PlatformGraphicsExternalImageFormat.R16G16B16A16Float
+            ];
+
+        return [PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm, PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm];
+    }
+
+    internal static int GetDmaBufInternalFormat(PlatformGraphicsExternalImageFormat format, PlatformGraphicsDrmFormat pair,
+        bool hasModifiers, IReadOnlyList<PlatformGraphicsDrmFormat>? supportedFormats)
+    {
+        var isFp16 = format == PlatformGraphicsExternalImageFormat.R16G16B16A16Float;
+        if (isFp16 != (pair.Format == DrmFormatAbgr16161616F))
+            throw new ArgumentException($"DMA-BUF fourcc 0x{pair.Format:X8} does not match image format {format}.");
+
+        if (!isFp16)
+            return GL_RGBA8;
+
+        if (pair.Modifier != PlatformGraphicsExternalImageDmaBufProperties.DrmModifierInvalid &&
+            (!hasModifiers || (supportedFormats is not null && !supportedFormats.Contains(pair))))
+            throw new NotSupportedException($"The FP16 DMA-BUF modifier 0x{pair.Modifier:X} is not supported for 2D texture import.");
+
+        return GL_RGBA16F;
+    }
 
     public IReadOnlyList<PlatformGraphicsDrmFormat>? SupportedDmaBufFormats
     {
@@ -142,6 +167,10 @@ internal partial class EglExternalObjectsFeature
                 $"{nameof(PlatformGraphicsExternalImageProperties.DmaBufProperties)} must be set for dma-buf imports",
                 nameof(properties));
 
+        var pair = new PlatformGraphicsDrmFormat(dmaBuf.DrmFormat, dmaBuf.DrmModifier);
+        var internalFormat = GetDmaBufInternalFormat(properties.Format, pair, _hasModifiers,
+            properties.Format == PlatformGraphicsExternalImageFormat.R16G16B16A16Float ? SupportedDmaBufFormats : null);
+
         var planeCount = dmaBuf.PlaneCount > 0 ? dmaBuf.PlaneCount : 1;
 
         var attribs = new List<int>
@@ -209,7 +238,7 @@ internal partial class EglExternalObjectsFeature
         }
 
         gl.BindTexture(GL_TEXTURE_2D, oldTexture);
-        return new DmaBufImageTexture(_context, eglImage, texture, properties);
+        return new DmaBufImageTexture(_context, eglImage, texture, properties, internalFormat);
     }
 
     private static int PlaneFdAttrib(int plane) => plane switch
@@ -264,12 +293,13 @@ internal partial class EglExternalObjectsFeature
         private int _texture;
 
         public DmaBufImageTexture(EglContext context, EglImage image, int texture,
-            PlatformGraphicsExternalImageProperties properties)
+            PlatformGraphicsExternalImageProperties properties, int internalFormat)
         {
             _context = context;
             _image = image;
             _texture = texture;
             Properties = properties;
+            InternalFormat = internalFormat;
         }
 
         public void Dispose()
@@ -292,7 +322,7 @@ internal partial class EglExternalObjectsFeature
         public void ReleaseKeyedMutex(uint key) => throw new NotSupportedException();
 
         public int TextureId => _texture;
-        public int InternalFormat => GL_RGBA8;
+        public int InternalFormat { get; }
         public int TextureType => GL_TEXTURE_2D;
         public PlatformGraphicsExternalImageProperties Properties { get; }
     }

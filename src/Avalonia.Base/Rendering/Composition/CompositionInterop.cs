@@ -42,11 +42,12 @@ internal class CompositionInterop : ICompositionGpuInterop
             var handleType = handle.HandleDescriptor;
             if (!isFp16 || properties.ColorSpace is not (PlatformColorSpace.ScRgbLinear or PlatformColorSpace.Srgb) ||
                 handleType is not (KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureGlobalSharedHandle or
-                    KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle) ||
+                    KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle or
+                    KnownPlatformGraphicsExternalImageHandleTypes.DmaBufFileDescriptor) ||
                 !SupportedImageHandleTypes.Contains(handleType))
             {
                 throw new NotSupportedException(
-                    "Color-tagged and FP16 textures require a supported D3D11 shared handle with FP16 linear scRGB or extended sRGB pixels.");
+                    "Color-tagged and FP16 textures require a supported D3D11 shared handle or DMA-BUF with FP16 linear scRGB or extended sRGB pixels.");
             }
         }
 

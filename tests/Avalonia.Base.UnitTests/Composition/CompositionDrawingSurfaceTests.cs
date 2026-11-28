@@ -75,6 +75,9 @@ public class CompositionDrawingSurfaceTests : ScopedTestBase
     [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float, PlatformColorSpace.DisplayP3, true)]
     [InlineData(ImageHandleTypes.VulkanOpaquePosixFileDescriptor, ImageFormat.R16G16B16A16Float,
         PlatformColorSpace.ScRgbLinear, true)]
+    [InlineData(ImageHandleTypes.DmaBufFileDescriptor, ImageFormat.R16G16B16A16Float, PlatformColorSpace.Srgb, false)]
+    [InlineData(ImageHandleTypes.DmaBufFileDescriptor, ImageFormat.R8G8B8A8UNorm, PlatformColorSpace.ScRgbLinear, true)]
+    [InlineData(ImageHandleTypes.DmaBufFileDescriptor, ImageFormat.R16G16B16A16Float, PlatformColorSpace.Unmanaged, true)]
     [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float,
         PlatformColorSpace.ScRgbLinear, false)]
     public void Import_Image_Rejects_Unsupported_Color_Space_And_Format_Combinations_Synchronously(
@@ -99,6 +102,8 @@ public class CompositionDrawingSurfaceTests : ScopedTestBase
         PlatformColorSpace.Srgb)]
     [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float, PlatformColorSpace.ScRgbLinear)]
     [InlineData(ImageHandleTypes.D3D11TextureNtHandle, ImageFormat.R16G16B16A16Float, PlatformColorSpace.Srgb)]
+    [InlineData(ImageHandleTypes.DmaBufFileDescriptor, ImageFormat.R16G16B16A16Float, PlatformColorSpace.ScRgbLinear)]
+    [InlineData(ImageHandleTypes.DmaBufFileDescriptor, ImageFormat.R16G16B16A16Float, PlatformColorSpace.Srgb)]
     [InlineData(ImageHandleTypes.IOSurfaceRef, ImageFormat.B8G8R8A8UNorm, PlatformColorSpace.Unmanaged)]
     public void Import_Image_Passes_Supported_Color_Space_And_Format_Combinations_To_The_Backend(
         string handleType, ImageFormat format, PlatformColorSpace colorSpace)
@@ -109,7 +114,10 @@ public class CompositionDrawingSurfaceTests : ScopedTestBase
         var handle = new PlatformHandle(new IntPtr(1), handleType);
         var properties = new PlatformGraphicsExternalImageProperties
         {
-            Width = 1, Height = 1, Format = format, ColorSpace = colorSpace
+            Width = 1, Height = 1, Format = format, ColorSpace = colorSpace,
+            DmaBufProperties = handleType == ImageHandleTypes.DmaBufFileDescriptor
+                ? new PlatformGraphicsExternalImageDmaBufProperties { DrmFormat = 0x48344241, PlaneStrides = [8] }
+                : null
         };
 
         var imported = (CompositionImportedGpuImage)interop.ImportImage(handle, properties);

@@ -12,9 +12,10 @@ public record struct PlatformGraphicsExternalImageProperties
     /// <summary>
     /// Source color space for composition imports. Use <see cref="PlatformColorSpace.Unmanaged"/>
     /// for existing 8-bit formats to retain the backend's default interpretation.
-    /// Windows ANGLE supports <see cref="PlatformColorSpace.ScRgbLinear"/> and
-    /// <see cref="PlatformColorSpace.Srgb"/> (extended sRGB) for FP16 D3D11
-    /// shared textures. A value of <c>1.0</c> represents SDR reference white, and RGB is premultiplied by alpha.
+    /// FP16 D3D11 shared textures on Windows ANGLE and supported EGL DMA-BUFs
+    /// (DRM_FORMAT_ABGR16161616F) accept <see cref="PlatformColorSpace.ScRgbLinear"/> and
+    /// <see cref="PlatformColorSpace.Srgb"/> (extended sRGB).
+    /// A value of <c>1.0</c> represents SDR reference white, and RGB is premultiplied by alpha.
     /// </summary>
     public PlatformColorSpace ColorSpace { get; set; }
 
