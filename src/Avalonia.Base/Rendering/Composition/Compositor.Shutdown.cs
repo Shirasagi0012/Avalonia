@@ -34,6 +34,7 @@ public partial class Compositor
             return _shutdown.Task;
 
         _shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _server.SetPreUpdateCallback(null);
         _scheduler.CompositorShuttingDown(this);
         _invokeBeforeCommitWrite.Clear();
         _invokeBeforeCommitRead.Clear();

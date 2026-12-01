@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Platform;
@@ -57,6 +58,43 @@ public class CompositorShutdownTests : ScopedTestBase
         Assert.False(callbackRan);
         Assert.Equal(0, graphics.Acquisitions);
         Assert.Null(timer.Tick);
+    }
+
+    [Fact]
+    public void PreUpdate_Runs_After_Ready_Server_Jobs_And_Is_Released_On_Shutdown()
+    {
+        using var app = UnitTestApplication.Start(TestServices.MockPlatformRenderInterface);
+        var timer = new CompositorTestServices.ManualRenderTimer();
+        var graphics = new Graphics { Ready = false };
+        var compositor = new Compositor(RenderLoop.FromTimer(timer), graphics);
+        var calls = new List<string>();
+        var callback = RegisterPreUpdate(compositor, calls);
+        compositor.PostServerJob(() => calls.Add("job"));
+        compositor.Commit();
+        timer.TriggerTick();
+        Assert.Empty(calls);
+
+        graphics.Ready = true;
+        timer.TriggerTick();
+        Assert.Equal(["job", "pre-update"], calls);
+
+        var stopped = compositor.ShutdownAsync();
+        Assert.Throws<ObjectDisposedException>(() => compositor.SetPreUpdateCallback(() => calls.Add("late")));
+        timer.TriggerTick();
+        Pump();
+        Completed(stopped);
+        Assert.Equal(["job", "pre-update"], calls);
+        GC.Collect();
+        Assert.False(callback.IsAlive);
+        GC.KeepAlive(compositor);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference RegisterPreUpdate(Compositor compositor, List<string> calls)
+        {
+            Action callback = () => calls.Add("pre-update");
+            compositor.SetPreUpdateCallback(callback);
+            return new WeakReference(callback);
+        }
     }
 
     [Fact]
@@ -119,6 +157,8 @@ public class CompositorShutdownTests : ScopedTestBase
         var compositor = new Compositor(RenderLoop.FromTimer(timer), null);
         using var entered = new ManualResetEventSlim();
         using var resume = new ManualResetEventSlim();
+        var preUpdates = 0;
+        compositor.SetPreUpdateCallback(() => preUpdates++);
         var frame = compositor.InvokeServerJobAsync(() =>
         {
             entered.Set();
@@ -152,6 +192,7 @@ public class CompositorShutdownTests : ScopedTestBase
         Pump();
         Completed(stopped);
         Assert.True(release.OnBackgroundThread);
+        Assert.Equal(0, preUpdates);
     }
 
     [Theory]

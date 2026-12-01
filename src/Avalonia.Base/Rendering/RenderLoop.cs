@@ -17,6 +17,13 @@ namespace Avalonia.Rendering
         /// Creates an <see cref="IRenderLoop"/> from an <see cref="IRenderTimer"/>.
         /// </summary>
         public static IRenderLoop FromTimer(IRenderTimer timer) => new DefaultRenderLoop(timer);
+
+        /// <summary>
+        /// Creates a loop for an event-driven timer. Each explicit wake requests a service tick,
+        /// including wakes received while the timer remains armed for a future display frame.
+        /// </summary>
+        public static IRenderLoop FromTimer(IRenderTimer timer, Action requestTick) =>
+            new DefaultRenderLoop(timer, requestTick);
     }
 
     /// <summary>
@@ -30,23 +37,32 @@ namespace Avalonia.Rendering
     /// </remarks>
     internal class DefaultRenderLoop : IRenderLoop
     {
+        private enum TimerState
+        {
+            Idle,
+            Running,
+            WakeupPending
+        }
+
         private readonly List<IRenderLoopTask> _items = new List<IRenderLoopTask>();
         private readonly List<IRenderLoopTask> _itemsCopy = new List<IRenderLoopTask>();
         private Action<TimeSpan> _tick;
         private readonly IRenderTimer _timer;
+        private readonly Action? _requestTick;
         private readonly object _timerLock = new();
         private int _inTick;
         private volatile bool _hasItems;
-        private bool _running;
-        private bool _wakeupPending;
+        private TimerState _timerState;
         
         /// <summary>
         /// Initializes a new instance of the <see cref="DefaultRenderLoop"/> class.
         /// </summary>
         /// <param name="timer">The render timer.</param>
-        public DefaultRenderLoop(IRenderTimer timer)
+        /// <param name="requestTick">Signals explicit work to an event-driven timer.</param>
+        public DefaultRenderLoop(IRenderTimer timer, Action? requestTick = null)
         {
             _timer = timer;
+            _requestTick = requestTick;
             _tick = TimerTick;
         }
 
@@ -88,10 +104,9 @@ namespace Avalonia.Rendering
                 _hasItems = false;
                 lock (_timerLock)
                 {
-                    if (_running)
+                    if (_timerState != TimerState.Idle)
                     {
-                        _running = false;
-                        _wakeupPending = false;
+                        _timerState = TimerState.Idle;
                         _timer.Tick = null;
                     }
                 }
@@ -108,16 +123,20 @@ namespace Avalonia.Rendering
         {
             lock (_timerLock)
             {
-                if (_hasItems && !_running)
+                if (!_hasItems)
                 {
-                    _running = true;
+                    return;
+                }
+
+                // A tick for a removed task can still be finishing when the timer is rearmed.
+                var startTimer = _timerState == TimerState.Idle;
+                _timerState = TimerState.WakeupPending;
+                if (startTimer)
+                {
                     _timer.Tick = _tick;
                 }
-                else
-                {
-                    _wakeupPending = true;
-                }
             }
+            _requestTick?.Invoke();
         }
 
         private void TimerTick(TimeSpan time)
@@ -131,9 +150,11 @@ namespace Avalonia.Rendering
                     // Also drop late ticks that arrive after the timer was stopped.
                     lock (_timerLock)
                     {
-                        if (!_running)
+                        if (_timerState == TimerState.Idle)
+                        {
                             return;
-                        _wakeupPending = false;
+                        }
+                        _timerState = TimerState.Running;
                     }
 
                     lock (_items)
@@ -154,17 +175,9 @@ namespace Avalonia.Rendering
                     {
                         lock (_timerLock)
                         {
-                            if (!_running)
+                            if (_timerState == TimerState.Running)
                             {
-                                // Already stopped by Remove()
-                            }
-                            else if (_wakeupPending)
-                            {
-                                _wakeupPending = false;
-                            }
-                            else
-                            {
-                                _running = false;
+                                _timerState = TimerState.Idle;
                                 _timer.Tick = null;
                             }
                         }

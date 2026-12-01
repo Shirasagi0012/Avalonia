@@ -9,6 +9,7 @@ internal partial class ServerCompositor
     private enum Lifecycle
     {
         Running,
+        StopRequested,
         Stopping,
         Stopped
     }
@@ -21,12 +22,14 @@ internal partial class ServerCompositor
     {
         _unsubmitted = unsubmitted;
         _shutdownFinished = finished;
-        _lifecycle = Lifecycle.Stopping;
+        _lifecycle = Lifecycle.StopRequested;
         _renderLoop.Wakeup();
     }
 
     private void StopOnRenderThread()
     {
+        // The render lock lets an admitted callback finish before cleanup begins.
+        _lifecycle = Lifecycle.Stopping;
         var errors = new CleanupErrors();
         try
         {

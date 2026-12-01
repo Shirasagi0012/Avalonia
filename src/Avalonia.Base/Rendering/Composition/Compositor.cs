@@ -270,6 +270,24 @@ namespace Avalonia.Rendering.Composition
             RequestCommitAsync();
         }
 
+        /// <summary>
+        /// Sets the callback that runs on the render thread after server jobs and immediately
+        /// before visual updates for each frame with a ready graphics backend.
+        /// </summary>
+        /// <remarks>
+        /// Call on the compositor's dispatcher. Pass null to clear the callback.
+        /// An invocation already in progress can finish. Damage invalidated by the callback
+        /// participates in the current frame. Use <see cref="IRenderLoop.Wakeup"/> to request
+        /// a tick when work becomes available.
+        /// </remarks>
+        [PrivateApi]
+        public void SetPreUpdateCallback(Action? callback)
+        {
+            Dispatcher.VerifyAccess();
+            VerifyActive();
+            _server.SetPreUpdateCallback(callback);
+        }
+
         internal void PostServerJob(Action job) => EnqueueJob(new(job, null), false);
 
         private void EnqueueJob(CompositionJob job, bool postTarget)
