@@ -7,7 +7,7 @@ using static Avalonia.OpenGL.GlConsts;
 
 namespace Avalonia.Skia
 {
-    internal class GlRenderTarget : ISkiaGpuRenderTarget
+    internal class GlRenderTarget : ISkiaGpuRenderTarget, IPlatformGraphicsContextLostResource
     {
         private readonly GRContext _grContext;
         private IGlPlatformSurfaceRenderTarget _surface;
@@ -18,6 +18,8 @@ namespace Avalonia.Skia
             using (glContext.EnsureCurrent())
                 _surface = glSurface.CreateGlRenderTarget(glContext);
         }
+
+        public void Abandon() => IPlatformGraphicsContextLostResource.Abandon(_surface);
 
         public void Dispose() => _surface.Dispose();
 

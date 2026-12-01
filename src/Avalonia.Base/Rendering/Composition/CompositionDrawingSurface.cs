@@ -75,8 +75,16 @@ public sealed class CompositionDrawingSurface : CompositionSurface, IDisposable
 
     ~CompositionDrawingSurface()
     {
-        Compositor.Dispatcher.Post(Dispose);
+        Compositor.Dispatcher.Post(() =>
+        {
+            if (!Compositor.IsShuttingDown)
+                Dispose();
+        });
     }
 
-    public new void Dispose() => base.Dispose();
+    public new void Dispose()
+    {
+        base.Dispose();
+        GC.SuppressFinalize(this);
+    }
 }

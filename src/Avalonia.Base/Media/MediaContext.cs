@@ -128,6 +128,9 @@ internal partial class MediaContext : ICompositorScheduler
             _nextRenderOp = null;
             _isRendering = false;
         }
+
+        if (_pendingCompositionBatches.Count == 0 && _requestedCommits.Count > 0)
+            ScheduleRender(false);
     }
     
     private void PulseAndFireInvokeOnRenderCallbacks(bool pulseClock)

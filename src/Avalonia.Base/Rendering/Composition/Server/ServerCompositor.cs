@@ -2,11 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
-using Avalonia.Logging;
 using Avalonia.Platform;
 using Avalonia.Platform.Surfaces;
-using Avalonia.Rendering.Composition.Animations;
-using Avalonia.Rendering.Composition.Expressions;
 using Avalonia.Rendering.Composition.Transport;
 using Avalonia.Threading;
 
@@ -23,8 +20,8 @@ namespace Avalonia.Rendering.Composition.Server
         private readonly IRenderLoop _renderLoop;
 
         private readonly Queue<CompositionBatch> _batches = new Queue<CompositionBatch>();
-        private readonly Queue<Action> _receivedJobQueue = new();
-        private readonly Queue<Action> _receivedPostTargetJobQueue = new();
+        private readonly Queue<CompositionJob> _receivedJobQueue = new();
+        private readonly Queue<CompositionJob> _receivedPostTargetJobQueue = new();
         public long LastBatchId { get; private set; }
         public Stopwatch Clock { get; } = Stopwatch.StartNew();
         public TimeSpan ServerNow { get; private set; }
@@ -36,11 +33,6 @@ namespace Avalonia.Rendering.Composition.Server
         private Thread? _safeThread;
         private bool _uiThreadIsInsideRender;
         public PlatformRenderInterfaceContextManager RenderInterface { get; }
-        internal static readonly object RenderThreadDisposeStartMarker = new();
-        internal static readonly object RenderThreadJobsStartMarker = new();
-        internal static readonly object RenderThreadJobsEndMarker = new();
-        internal static readonly object RenderThreadPostTargetJobsStartMarker = new();
-        internal static readonly object RenderThreadPostTargetJobsEndMarker = new();
         public CompositionOptions Options { get; }
         public ServerCompositorAnimations Animations { get; }
         public ReadbackIndices Readback { get; } = new();
@@ -74,7 +66,7 @@ namespace Avalonia.Rendering.Composition.Server
 
         readonly List<CompositionBatch> _reusableToNotifyProcessedList = new();
         readonly List<CompositionBatch> _reusableToNotifyRenderedList = new();
-        void ApplyPendingBatches()
+        void ApplyPendingBatches(ref CleanupErrors batchErrors)
         {
             bool hadBatches = false;
             while (true)
@@ -82,85 +74,88 @@ namespace Avalonia.Rendering.Composition.Server
                 CompositionBatch batch;
                 lock (_batches)
                 {
-                    if(_batches.Count == 0)
+                    if (_batches.Count == 0)
                         break;
                     batch = _batches.Dequeue();
                 }
 
+                var errors = new CleanupErrors();
                 using (var stream = new BatchStreamReader(batch.Changes, BatchMemoryPool, BatchObjectPool))
                 {
-                    while (!stream.IsObjectEof)
+                    try
                     {
-                        var readObject = stream.ReadObject();
-                        if (readObject == RenderThreadJobsStartMarker)
+                        while (!stream.IsObjectEof)
                         {
-                            ReadServerJobs(stream, _receivedJobQueue, RenderThreadJobsEndMarker);
-                            continue;
-                        }
-                        if (readObject == RenderThreadPostTargetJobsStartMarker)
-                        {
-                            ReadServerJobs(stream, _receivedPostTargetJobQueue, RenderThreadPostTargetJobsEndMarker);
-                            continue;
-                        }
-
-                        if (readObject == RenderThreadDisposeStartMarker)
-                        {
-                            ReadDisposeJobs(stream);
-                            continue;
-                        }
-                        
-                        var target = (SimpleServerObject)readObject!;
-                        target.DeserializeChanges(stream, batch);
+                            var target = stream.ReadObject<SimpleServerObject>();
+                            target.DeserializeChanges(stream, batch);
 #if DEBUG_COMPOSITOR_SERIALIZATION
-                        if (stream.ReadObject() != BatchStreamDebugMarkers.ObjectEndMarker)
-                            throw new InvalidOperationException(
-                                $"Object {target.GetType()} failed to deserialize properly on object stream");
-                        if(stream.Read<Guid>() != BatchStreamDebugMarkers.ObjectEndMagic)
-                            throw new InvalidOperationException(
-                                $"Object {target.GetType()} failed to deserialize properly on data stream");
+                            if (stream.ReadObject() != BatchStreamDebugMarkers.ObjectEndMarker)
+                                throw new InvalidOperationException(
+                                    $"Object {target.GetType()} failed to deserialize properly on object stream");
+                            if (stream.Read<Guid>() != BatchStreamDebugMarkers.ObjectEndMagic)
+                                throw new InvalidOperationException(
+                                    $"Object {target.GetType()} failed to deserialize properly on data stream");
 #endif
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        errors.Add(error);
                     }
                 }
 
-                _reusableToNotifyProcessedList.Add(batch);
-                LastBatchId = batch.SequenceId;
+                ReceiveBatchWork(batch, ref errors);
+                if (errors.Exception is { } failure)
+                {
+                    batch.Fail(failure);
+                    batchErrors.Add(failure);
+                }
+                else
+                {
+                    _reusableToNotifyProcessedList.Add(batch);
+                    LastBatchId = batch.SequenceId;
+                }
                 hadBatches = true;
             }
-            
+
             if (hadBatches)
                 _ticksSinceLastCommit = 0;
             else if (_ticksSinceLastCommit < int.MaxValue)
                 _ticksSinceLastCommit++;
         }
 
-        void ReadServerJobs(BatchStreamReader reader, Queue<Action> queue, object endMarker)
+        private void ReceiveBatchWork(CompositionBatch batch, ref CleanupErrors errors)
         {
-            object? readObject;
-            while ((readObject = reader.ReadObject()) != endMarker)
-                queue.Enqueue((Action)readObject!);
-        }
-
-        void ReadDisposeJobs(BatchStreamReader reader)
-        {
-            var count = reader.Read<int>();
-            while (count > 0)
+            foreach (var resource in batch.Changes.Disposals)
             {
-                (reader.ReadObject() as IDisposable)?.Dispose();
-                count--;
-            }
-        }
-
-        void ExecuteServerJobs(Queue<Action> queue)
-        {
-            while(queue.Count > 0)
                 try
                 {
-                    queue.Dequeue()();
+                    resource.Dispose();
+                }
+                catch (Exception error)
+                {
+                    errors.Add(error);
+                }
+            }
+            foreach (var job in batch.Changes.Jobs)
+                _receivedJobQueue.Enqueue(job);
+            foreach (var job in batch.Changes.PostTargetJobs)
+                _receivedPostTargetJobQueue.Enqueue(job);
+        }
+
+        private static void ExecuteServerJobs(Queue<CompositionJob> queue)
+        {
+            while (queue.TryDequeue(out var job))
+            {
+                try
+                {
+                    job.Execute();
                 }
                 catch
                 {
-                    // Ignore
+                    // Fire-and-forget jobs do not interrupt the frame.
                 }
+            }
         }
 
         void NotifyBatchesProcessed()
@@ -215,7 +210,15 @@ namespace Avalonia.Rendering.Composition.Server
                     try
                     {
                         _safeThread = Thread.CurrentThread;
-                        return RenderCore(catchExceptions);
+                        switch (_lifecycle)
+                        {
+                            case Lifecycle.Running:
+                                return RenderCore(catchExceptions);
+                            case Lifecycle.Stopping:
+                                StopOnRenderThread();
+                                break;
+                        }
+                        return false;
                     }
                     finally
                     {
@@ -232,8 +235,11 @@ namespace Avalonia.Rendering.Composition.Server
         private TimeSpan ExecuteGlobalPasses()
         {
             var compositorGlobalPassesStarted = Stopwatch.GetTimestamp();
-            ApplyPendingBatches();
+            var errors = new CleanupErrors();
+            ApplyPendingBatches(ref errors);
             NotifyBatchesProcessed();
+            if (errors.Exception is { } error)
+                throw error;
 
             Animations.Process();
 
@@ -272,9 +278,10 @@ namespace Avalonia.Rendering.Composition.Server
                 
                 ExecuteServerJobs(_receivedPostTargetJobQueue);
             }
-            catch (Exception e) when(RT_OnContextLostExceptionFilterObserver(e) && catchExceptions)
+            catch (PlatformGraphicsContextLostException)
             {
-                Logger.TryGet(LogEventLevel.Error, LogArea.Visual)?.Log(this, "Exception when rendering: {Error}", e);
+                RT_OnContextDisposed();
+                throw;
             }
             
             // Request a tick if we have active animations or if there are recent batches

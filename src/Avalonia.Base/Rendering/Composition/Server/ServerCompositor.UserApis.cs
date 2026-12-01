@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Avalonia.Platform;
 using Avalonia.Utilities;
 
@@ -8,45 +7,14 @@ namespace Avalonia.Rendering.Composition.Server;
 
 internal partial class ServerCompositor
 {
-    private IReadOnlyDictionary<Type, object>? _renderInterfaceFeatureCache;
-    private readonly object _renderInterfaceFeaturesUserApiLock = new();
+    // PublicFeatures is the backend's read-only, any-thread feature snapshot.
+    private volatile IPlatformRenderInterfaceContext? _publishedContext;
 
-    void RT_OnContextCreated(IPlatformRenderInterfaceContext context)
-    {
-        lock (_renderInterfaceFeaturesUserApiLock)
-        {
-            _renderInterfaceFeatureCache = null;
-            _renderInterfaceFeatureCache = context.PublicFeatures.ToDictionary(x => x.Key, x => x.Value);
-        }
-    }
+    void RT_OnContextCreated(IPlatformRenderInterfaceContext context) => _publishedContext = context;
 
-    bool RT_OnContextLostExceptionFilterObserver(Exception e)
-    {
-        if (e is PlatformGraphicsContextLostException)
-        {
-            lock (_renderInterfaceFeaturesUserApiLock)
-                _renderInterfaceFeatureCache = null;
-        }
-        return false;
-    }
-    
-    void RT_OnContextDisposed()
-    {
-        lock (_renderInterfaceFeaturesUserApiLock)
-            _renderInterfaceFeatureCache = null;
-    }
+    void RT_OnContextDisposed() => _publishedContext = null;
 
-    public IReadOnlyDictionary<Type, object>? AT_TryGetCachedRenderInterfaceFeatures()
-    {
-        lock (_renderInterfaceFeaturesUserApiLock)
-            return _renderInterfaceFeatureCache;
-    }
-    
-    public IReadOnlyDictionary<Type, object> RT_GetRenderInterfaceFeatures()
-    {
-        lock (_renderInterfaceFeaturesUserApiLock)
-            return _renderInterfaceFeatureCache ??= RenderInterface.Value.PublicFeatures;
-    }
+    public IPlatformRenderInterfaceContext? PublishedContext => _publishedContext;
 
     public IBitmapImpl CreateCompositionVisualSnapshot(ServerCompositionVisual visual,
         double scaling, bool renderChildren)

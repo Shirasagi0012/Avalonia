@@ -246,8 +246,7 @@ partial class ServerCompositionVisual
                         inputDirtyRect = ToLayerPixels(clamped, mapping);
                 }
 
-                var renderContext = visual.Compositor.RenderInterface.Value;
-                snapshot.Draw(backdropCanvas, renderContext, snapshotBounds, inputDirtyRect,
+                snapshot.Draw(backdropCanvas, visual.Compositor.RenderInterface, snapshotBounds, inputDirtyRect,
                     visual.BackdropEffect!, bounds);
                 state.InputDirtyRect = null; // the snapshot is up to date
             }

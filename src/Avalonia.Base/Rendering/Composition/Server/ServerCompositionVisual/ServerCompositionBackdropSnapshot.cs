@@ -16,6 +16,7 @@ internal sealed class ServerCompositionBackdropSnapshot : IDisposable
     private PixelSize _size;
     private PixelRect _bounds;
     private IPlatformRenderInterfaceContext? _context;
+    private IPlatformGraphicsContext? _gpu;
     // Reused, so that a draw does not allocate.
     private readonly PixelRect[] _singleDirtyRect = new PixelRect[1];
 
@@ -24,8 +25,9 @@ internal sealed class ServerCompositionBackdropSnapshot : IDisposable
 
     public void Dispose()
     {
-        _impl?.Dispose();
+        PlatformRenderInterfaceContextManager.DisposeResource(_gpu, _impl);
         _impl = null;
+        _gpu = null;
         _size = default;
         _bounds = default;
         _context = null;
@@ -36,12 +38,12 @@ internal sealed class ServerCompositionBackdropSnapshot : IDisposable
     /// <paramref name="effect"/>.
     /// </summary>
     /// <param name="canvas">The drawing context of the layer.</param>
-    /// <param name="renderContext">The render context that the snapshot is created for.</param>
+    /// <param name="renderInterface">The render interface that owns the snapshot's creating context.</param>
     /// <param name="snapshotBounds">The part of the backdrop AABB inside of the layer, in layer pixels.</param>
     /// <param name="inputDirtyRect">In layer pixels and inside <paramref name="snapshotBounds"/>, or null.</param>
     /// <param name="effect">The backdrop effect.</param>
     /// <param name="backdropBounds">The backdrop bounds in the current coordinate space of the canvas.</param>
-    public void Draw(IDrawingContextImplWithBackdropSupport canvas, IPlatformRenderInterfaceContext renderContext,
+    public void Draw(IDrawingContextImplWithBackdropSupport canvas, PlatformRenderInterfaceContextManager renderInterface,
         LtrbPixelRect snapshotBounds, LtrbPixelRect? inputDirtyRect, IEffect effect, Rect backdropBounds)
     {
         var bounds = snapshotBounds.ToPixelRect();
@@ -50,13 +52,15 @@ internal sealed class ServerCompositionBackdropSnapshot : IDisposable
 
         // The render context is recreated after a device loss, and a snapshot of the old one is unusable.
         // Same check as in ServerCompositionVisualCache.
+        var renderContext = renderInterface.Value;
         var created = false;
         if (_impl == null || _size != bounds.Size || _context != renderContext)
         {
-            _impl?.Dispose();
+            Dispose();
             _impl = canvas.CreateBackdropSnapshot(bounds.Size);
             _size = bounds.Size;
             _context = renderContext;
+            _gpu = renderInterface.GpuContext;
             created = true;
         }
 

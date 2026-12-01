@@ -16,6 +16,9 @@ namespace Avalonia.Rendering.Composition.Transport;
 /// </summary>
 internal class BatchStreamData
 {
+    public List<IDisposable> Disposals { get; } = new();
+    public List<CompositionJob> Jobs { get; } = new();
+    public List<CompositionJob> PostTargetJobs { get; } = new();
     public Queue<BatchStreamSegment<object?[]>> Objects { get; } = new();
     public Queue<BatchStreamSegment<IntPtr>> Structs { get; } = new();
 }

@@ -18,8 +18,9 @@ namespace Avalonia.Skia
         public GRContext GrContext => _grContext;
         public IGlContext GlContext => _glContext;
         private readonly List<Action> _postDisposeCallbacks = new();
+        private bool _disposed;
         private bool? _canCreateSurfaces;
-        private readonly IExternalObjectsRenderInterfaceContextFeature? _externalObjectsFeature;
+        private readonly GlSkiaExternalObjectsFeature _externalObjectsFeature;
 
         public GlSkiaGpu(IGlContext context, long? maxResourceBytes, bool? useStencilBuffers)
         {
@@ -168,15 +169,27 @@ namespace Avalonia.Skia
 
         public void Dispose()
         {
-            if (_glContext.IsLost)
-                _grContext.AbandonContext();
-            else
-                _grContext.AbandonContext(true);
-            _grContext.Dispose();
+            using (Avalonia.Rendering.PlatformRenderInterfaceContextManager.BindForDisposal(_glContext))
+            {
+                if (_glContext.IsLost)
+                {
+                    _grContext.AbandonContext();
+                }
+                else
+                {
+                    _externalObjectsFeature.ReleaseFramebuffer();
+                    _grContext.AbandonContext(true);
+                }
+                _grContext.Dispose();
+            }
             
-            lock(_postDisposeCallbacks)
+            lock (_postDisposeCallbacks)
+            {
+                _disposed = true;
                 foreach (var cb in _postDisposeCallbacks)
                     cb();
+                _postDisposeCallbacks.Clear();
+            }
         }
 
         public bool IsLost => _glContext.IsLost;
@@ -199,7 +212,14 @@ namespace Avalonia.Skia
         public void AddPostDispose(Action dispose)
         {
             lock (_postDisposeCallbacks)
-                _postDisposeCallbacks.Add(dispose);
+            {
+                if (!_disposed)
+                {
+                    _postDisposeCallbacks.Add(dispose);
+                    return;
+                }
+            }
+            dispose();
         }
     }
 }

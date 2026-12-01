@@ -1,5 +1,4 @@
 using System;
-using Avalonia.Logging;
 using Avalonia.Media;
 using Avalonia.Platform;
 
@@ -45,37 +44,10 @@ internal sealed class ServerCompositionVisualBackdropState
     /// <summary>The backdrop snapshot (retained only). Created by the render walk on first use.</summary>
     public ServerCompositionBackdropSnapshot? Snapshot { get; set; }
 
-    /// <summary>
-    /// Disposes the snapshot. The render context must be current (true in the render walk). Other callers use
-    /// <see cref="DisposeSnapshotWithContext"/>.
-    /// </summary>
     public void DisposeSnapshot()
     {
         Snapshot?.Dispose();
         Snapshot = null;
-    }
-
-    /// <summary>
-    /// Disposes the snapshot from outside of the render walk (update walk, deserialization), where the render
-    /// context is not current yet.
-    /// </summary>
-    public void DisposeSnapshotWithContext()
-    {
-        if (Snapshot == null)
-            return;
-        try
-        {
-            using (Visual.Compositor.RenderInterface.EnsureCurrent())
-                DisposeSnapshot();
-        }
-        catch (Exception ex)
-        {
-            // The context can't be made current (e.g. platform graphics are not ready). Leak the snapshot
-            // instead of failing the update, same as ServerCompositionTarget.ResetRenderTarget.
-            Logger.TryGet(LogEventLevel.Error, LogArea.Visual)?.Log(Visual,
-                "Unable to make the render interface current to dispose a backdrop snapshot: {Error}", ex);
-            Snapshot = null;
-        }
     }
 
     /// <summary>Makes the whole AABB the input dirty rect.</summary>
@@ -262,12 +234,12 @@ partial class ServerCompositionVisual
             // The snapshot no longer matches the input: make the whole new AABB the input dirty rect. The
             // snapshot object is kept for a move or resize (it recreates its surface when the size changes).
             if (layerChanged || newAabb == null)
-                state.DisposeSnapshotWithContext();
+                state.DisposeSnapshot();
             state.InputDirtyRect = newAabb?.ToLtrbRectUnscaled();
             PropagateFlags(false, true);
         }
         else if (!state.IsRetained)
             // Volatile (e.g. the backdrop cache mode changed): the snapshot is not needed.
-            state.DisposeSnapshotWithContext();
+            state.DisposeSnapshot();
     }
 }

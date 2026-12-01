@@ -72,6 +72,15 @@ internal class GlSkiaExternalObjectsFeature : IExternalObjectsRenderInterfaceCon
         }
     }
 
+    internal void ReleaseFramebuffer()
+    {
+        if (_fbo != 0)
+        {
+            _gpu.GlContext.GlInterface.DeleteFramebuffer(_fbo);
+            _fbo = 0;
+        }
+    }
+
     public byte[]? DeviceUuid => _feature?.DeviceUuid;
     public byte[]? DeviceLuid => _feature?.DeviceLuid;
 }

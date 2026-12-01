@@ -7,9 +7,10 @@ using Avalonia.Reactive;
 
 namespace Avalonia.Rendering;
 
-internal class PlatformRenderInterfaceContextManager
+internal class PlatformRenderInterfaceContextManager : IDisposable
 {
     private readonly IPlatformGraphics? _graphics;
+    private bool _shuttingDown;
     private IPlatformRenderInterfaceContext? _backend;
     private OwnedDisposable<IPlatformGraphicsContext>? _gpuContext;
     private readonly IPlatformGraphicsReadyStateFeature? _readyStateFeature;
@@ -27,18 +28,22 @@ internal class PlatformRenderInterfaceContextManager
     
     public void EnsureValidBackendContext()
     {
+        if (_shuttingDown)
+        {
+            if (_backend == null || GpuContext?.IsLost == true)
+                throw new PlatformGraphicsContextLostException();
+            return;
+        }
         if (!IsReady)
             throw new InvalidOperationException("Platform graphics isn't ready yet");
         
         if (_backend == null || _gpuContext?.Value.IsLost == true)
         {
-            _backend?.Dispose();
-            _backend = null;
+            Reset();
             if (_gpuContext != null)
             {
                 _gpuContext?.Dispose();
                 _gpuContext = null;
-                ContextDisposed?.Invoke();
             }
 
             if (_graphics != null)
@@ -91,9 +96,60 @@ internal class PlatformRenderInterfaceContextManager
         return _backend.IsReadyToCreateRenderTarget(surfaces);
     }
 
+    internal static IDisposable? BindForDisposal(IPlatformGraphicsContext? gpu)
+    {
+        if (gpu is not { IsLost: false })
+            return null;
+        try
+        {
+            return gpu.EnsureCurrent();
+        }
+        catch (PlatformGraphicsContextLostException) when (gpu.IsLost)
+        {
+            // A driver may first report loss while binding the context.
+            return null;
+        }
+    }
+
+    internal static void DisposeResource(IPlatformGraphicsContext? owner, IDisposable? resource)
+    {
+        if (resource == null)
+            return;
+
+        using (BindForDisposal(owner))
+        {
+            if (owner?.IsLost == true)
+                IPlatformGraphicsContextLostResource.Abandon(resource);
+            else
+                resource.Dispose();
+        }
+    }
+
+    public void BeginShutdown() => _shuttingDown = true;
+
+    public void Dispose()
+    {
+        try
+        {
+            Reset();
+        }
+        finally
+        {
+            _gpuContext?.Dispose();
+            _gpuContext = null;
+        }
+    }
+
     public void Reset()
     {
-        _backend?.Dispose();
+        var backend = _backend;
+        if (backend == null)
+            return;
+
         _backend = null;
+        ContextDisposed?.Invoke();
+        // A lost backend abandons its driver resources without binding the lost device.
+        using var current = BindForDisposal(GpuContext);
+        backend.Dispose();
     }
 }

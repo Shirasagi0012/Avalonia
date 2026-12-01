@@ -9,6 +9,14 @@ internal class ServerCompositorAnimations
     private readonly HashSet<ServerObjectAnimations> _dirtyAnimatedObjects = new();
     private readonly Queue<ServerObjectAnimations> _dirtyAnimatedObjectQueue = new();
 
+    public void Clear()
+    {
+        _clockItems.Clear();
+        _clockItemsToUpdate.Clear();
+        _dirtyAnimatedObjects.Clear();
+        _dirtyAnimatedObjectQueue.Clear();
+    }
+
     public void AddToClock(IServerClockItem item) =>
         _clockItems.Add(item);
 

@@ -76,7 +76,7 @@ internal class VulkanSkiaGpu : ISkiaGpu
                 GrContext.AbandonContext(true);
                 GrContext.Dispose();
             }
-        Vulkan.Dispose();
+
     }
 
     public object? TryGetFeature(Type featureType)

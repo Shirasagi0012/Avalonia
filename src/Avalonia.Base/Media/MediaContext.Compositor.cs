@@ -19,7 +19,7 @@ partial class MediaContext
     /// Actually sends the current batch to the compositor and does the required housekeeping
     /// This is the only place that should be allowed to call Commit
     /// </summary>
-    private CompositionBatch CommitCompositor(Compositor compositor)
+    private CompositionBatch? CommitCompositor(Compositor compositor)
     {
         // Compositor is allowed to schedule the next batch during Commit procedure if update
         // was requested while it was doing an update
@@ -27,7 +27,7 @@ partial class MediaContext
         // from our FireInvokeOnRenderCallbacks loop, so we clean the commit request flag before rendering so
         // it can be set again
         _requestedCommits.Remove(compositor);
-        CompositionBatch commit;
+        CompositionBatch? commit;
         try
         {
             commit = compositor.Commit();
@@ -38,6 +38,9 @@ partial class MediaContext
             throw;
         }
        
+        if (commit == null || compositor.IsShuttingDown)
+            return null;
+
         _pendingCompositionBatches[compositor] = commit;
         commit.Processed.ContinueWith(_ =>
             _dispatcher.Post(() => CompositionBatchFinished(compositor, commit), DispatcherPriority.Send),
@@ -52,9 +55,21 @@ partial class MediaContext
     {
         // Check if it was the last commited batch, since sometimes we are forced to send a new
         // one without waiting for the previous one to complete  
-        if (_pendingCompositionBatches.TryGetValue(compositor, out var waitingForBatch) && waitingForBatch == batch)
-            _pendingCompositionBatches.Remove(compositor);
+        if (!_pendingCompositionBatches.TryGetValue(compositor, out var waitingForBatch) || waitingForBatch != batch)
+            return;
+        _pendingCompositionBatches.Remove(compositor);
+        ResumeComposition();
+    }
 
+    void ICompositorScheduler.CompositorShuttingDown(Compositor compositor)
+    {
+        _requestedCommits.Remove(compositor);
+        _pendingCompositionBatches.Remove(compositor);
+        ResumeComposition();
+    }
+
+    private void ResumeComposition()
+    {
         if (_pendingCompositionBatches.Count == 0)
         {
             _animationsAreWaitingForComposition = false;
@@ -88,7 +103,7 @@ partial class MediaContext
         foreach (var c in _requestedCommits.ToArray())
             CommitCompositor(c);
         
-        return true;
+        return _pendingCompositionBatches.Count > 0;
     }
     
     /// <summary>
@@ -102,7 +117,8 @@ partial class MediaContext
             return;
 
         using var _ = NonPumpingLockHelper.Use();
-        SyncWaitCompositorBatch(compositor, CommitCompositor(compositor), waitFullRender, catchExceptions);
+        if (CommitCompositor(compositor) is { } batch)
+            SyncWaitCompositorBatch(compositor, batch, waitFullRender, catchExceptions);
     }
 
     private void SyncWaitCompositorBatch(Compositor compositor, CompositionBatch batch,
@@ -120,6 +136,7 @@ partial class MediaContext
         else
         {
             compositor.Server.Render(catchExceptions);
+            batch.Processed.GetAwaiter().GetResult();
         }
     }
     

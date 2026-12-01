@@ -350,7 +350,7 @@ internal partial class ServerCompositionVisual
             // Same as an AABB change in RecomputeBackdropState.
             state.InputDirtyRect = fresh?.ToLtrbRectUnscaled();
             if (fresh == null)
-                state.DisposeSnapshotWithContext();
+                state.DisposeSnapshot();
         }
 
         private void PushBoundsAffectingProperties(ServerCompositionVisual node)

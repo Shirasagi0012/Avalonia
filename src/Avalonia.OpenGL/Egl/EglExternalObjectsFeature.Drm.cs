@@ -273,15 +273,18 @@ internal partial class EglExternalObjectsFeature
 
         public void Dispose()
         {
-            if (_context.IsLost)
-                return;
-            using (_context.EnsureCurrent())
+            try
             {
-                if (_texture != 0)
+                if (!_context.IsLost && _texture != 0)
                 {
-                    _context.GlInterface.DeleteTexture(_texture);
-                    _texture = 0;
+                    using (_context.EnsureCurrent())
+                        _context.GlInterface.DeleteTexture(_texture);
                 }
+            }
+            finally
+            {
+                _texture = 0;
+                // The EGL display owns the image independently of the GL context.
                 _image?.Dispose();
                 _image = null;
             }

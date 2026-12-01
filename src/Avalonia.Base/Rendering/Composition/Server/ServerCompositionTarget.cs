@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Threading;
 using Avalonia.Collections.Pooled;
 using Avalonia.Diagnostics;
-using Avalonia.Logging;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.Immutable;
@@ -26,6 +25,7 @@ namespace Avalonia.Rendering.Composition.Server
         private CompositionTargetOverlays _overlays;
         private static long s_nextId = 1;
         private IRenderTarget? _renderTarget;
+        private IPlatformGraphicsContext? _targetContext;
         private PixelSize _layerSize;
         private IDrawingContextLayerImpl? _layer;
         private PartialPresentationDirtyRectHistory? _partialPresentationHistory;
@@ -87,6 +87,8 @@ namespace Avalonia.Rendering.Composition.Server
         
         partial void OnIsEnabledChanged()
         {
+            if (_disposed && IsEnabled)
+                return;
             if (IsEnabled)
             {
                 _compositor.AddCompositionTarget(this);
@@ -188,6 +190,7 @@ namespace Avalonia.Rendering.Composition.Server
                     }
 
                     _renderTarget = _compositor.CreateRenderTarget(_surfaces());
+                    _targetContext = _compositor.RenderInterface.GpuContext;
                 }
             }
             catch (RenderTargetNotReadyException)
@@ -430,8 +433,18 @@ namespace Avalonia.Rendering.Composition.Server
             if (_disposed)
                 return;
             _disposed = true;
-            ResetRenderTarget();
             _compositor.RemoveCompositionTarget(this);
+            var errors = new CleanupErrors();
+            foreach (var visual in _attachedVisuals)
+            {
+                if (visual.Cache is { } cache)
+                    errors.Attempt(cache.FreeResources);
+                if (visual.BackdropState is { } backdrop)
+                    errors.Attempt(backdrop.DisposeSnapshot);
+            }
+            errors.Attempt(ResetRenderTarget);
+            if (errors.Exception is { } error)
+                throw error;
         }
 
         public void ResetRenderTarget()
@@ -440,29 +453,18 @@ namespace Avalonia.Rendering.Composition.Server
             _fullRedrawRequested = true;
             if (_layer == null && _renderTarget == null)
                 return;
+
             try
             {
-                using (_compositor.RenderInterface.EnsureCurrent())
-                {
-                    if (_layer != null)
-                    {
-                        _layer.Dispose();
-                        _layer = null;
-                    }
-                    _renderTarget?.Dispose();
-                    _renderTarget = null;
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.TryGet(LogEventLevel.Error, LogArea.Visual)?.Log(this, "Unable to make the render interface current: {Error}", ex);
-                // Set to null for now
-                // TODO: Check per-platform to make sure that it's safe to dispose anyay
+                PlatformRenderInterfaceContextManager.DisposeResource(_targetContext, _layer);
                 _layer = null;
-                _renderTarget = null;
-                
             }
-
+            finally
+            {
+                PlatformRenderInterfaceContextManager.DisposeResource(_targetContext, _renderTarget);
+                _renderTarget = null;
+            }
+            _targetContext = null;
         }
 
         public void AddVisual(ServerCompositionVisual visual)
@@ -482,8 +484,7 @@ namespace Avalonia.Rendering.Composition.Server
         internal void UnregisterBackdropVisual(ServerCompositionVisual visual)
         {
             BackdropVisuals.Remove(visual);
-            // Called during deserialization, where the render context is not current.
-            visual.BackdropState?.DisposeSnapshotWithContext();
+            visual.BackdropState?.DisposeSnapshot();
             visual.BackdropState = null;
         }
 

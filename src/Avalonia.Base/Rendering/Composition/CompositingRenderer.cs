@@ -230,7 +230,8 @@ internal class CompositingRenderer : IRendererWithCompositor, IHitTester
         catch
         {
             // Finish the remaining visuals and publish the scene in the next update.
-            QueueUpdate();
+            if (!_compositor.IsShuttingDown)
+                QueueUpdate();
             throw;
         }
 

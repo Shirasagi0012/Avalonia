@@ -20,6 +20,7 @@ public sealed class CompositionCustomVisual : CompositionContainerVisual
 
     public void SendHandlerMessage(object message)
     {
+        Compositor.VerifyActive();
         if (_messages == null)
         {
             _messages = s_messageListPool.Get();

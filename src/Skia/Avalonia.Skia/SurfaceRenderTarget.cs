@@ -12,7 +12,7 @@ namespace Avalonia.Skia
     /// Skia render target that writes to a surface.
     /// </summary>
     internal class SurfaceRenderTarget : IDrawableBitmapImpl, IDrawingContextLayerWithRenderContextAffinityImpl,
-        IDrawingContextBackdropSnapshotImpl
+        IDrawingContextBackdropSnapshotImpl, IPlatformGraphicsContextLostResource
     {
         private readonly bool _useScaledDrawing;
         private readonly ISkiaSurface _surface;
@@ -97,6 +97,14 @@ namespace Avalonia.Skia
             if (gpu != null)
                 return SKSurface.Create(gpu, false, imageInfo, new SKSurfaceProperties(SKPixelGeometry.RgbHorizontal));
             return SKSurface.Create(imageInfo, new SKSurfaceProperties(SKPixelGeometry.RgbHorizontal));
+        }
+
+        public void Abandon()
+        {
+            if (_gpu is GlSkiaGpu gl && _surface is SkiaSurfaceWrapper)
+                gl.AddPostDispose(Dispose);
+            else
+                throw new PlatformGraphicsContextLostException();
         }
 
         /// <inheritdoc />

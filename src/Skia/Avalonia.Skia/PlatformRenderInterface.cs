@@ -35,7 +35,7 @@ namespace Avalonia.Skia
             if (graphicsContext == null)
                 return new SkiaContext(null);
             if (graphicsContext is ISkiaGpu skiaGpu)
-                return new SkiaContext(skiaGpu);
+                return new SkiaContext(skiaGpu, ownsGpu: false);
             if (graphicsContext is IGlContext gl)
                 return new SkiaContext(new GlSkiaGpu(gl, _maxResourceBytes, _useStencilBuffers));
             if (graphicsContext is IMetalDevice metal)

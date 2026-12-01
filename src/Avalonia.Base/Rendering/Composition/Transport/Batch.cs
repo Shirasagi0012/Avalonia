@@ -54,14 +54,38 @@ namespace Avalonia.Rendering.Composition.Transport
         /// </remarks>
         public Task Rendered => _renderedTcs.Task;
         
-        internal void NotifyProcessed()
+        private void ReturnChanges()
         {
+            Changes.Disposals.Clear();
+            Changes.Jobs.Clear();
+            Changes.PostTargetJobs.Clear();
             _pool.Add(Changes);
             Changes = null!;
+        }
+
+        internal void Cancel()
+        {
+            ReturnChanges();
+            _acceptedTcs.TrySetCanceled();
+            _renderedTcs.TrySetCanceled();
+        }
+
+        internal void Fail(Exception error)
+        {
+            ReturnChanges();
+            _acceptedTcs.TrySetException(error);
+            _renderedTcs.TrySetException(error);
+        }
+
+        internal void NotifyProcessed()
+        {
+            ReturnChanges();
 
             _acceptedTcs.TrySetResult(0);
         }
         
+        internal void CancelRender() => _renderedTcs.TrySetCanceled();
+
         internal void NotifyRendered() => _renderedTcs.TrySetResult(0);
     }
 }

@@ -11,6 +11,15 @@ partial class ServerCompositor
     private readonly Queue<ServerCompositionVisual> _visualReadbackUpdatePassQueue = new();
     private readonly Queue<ServerCompositionVisual> _adornerUpdateQueue = new();
     
+    private void ClearPendingPasses()
+    {
+        _renderResourcesInvalidationQueue.Clear();
+        _renderResourcesInvalidationSet.Clear();
+        _visualOwnPropertiesRecomputePass.Clear();
+        _visualReadbackUpdatePassQueue.Clear();
+        _adornerUpdateQueue.Clear();
+    }
+
     private void ApplyEnqueuedRenderResourceChangesPass()
     {
         while (_renderResourcesInvalidationQueue.TryDequeue(out var obj)) 

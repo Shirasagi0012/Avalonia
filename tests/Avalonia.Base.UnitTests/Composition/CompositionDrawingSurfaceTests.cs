@@ -80,7 +80,7 @@ public class CompositionDrawingSurfaceTests : ScopedTestBase
         var compositor = services.Compositor;
 
         var feature = new FakeExternalObjectsFeature();
-        var interop = new CompositionInterop(compositor, feature);
+        var interop = new CompositionInterop(compositor, compositor.Server.RenderInterface.Value, feature);
         var imported = interop.ImportImage(
             new PlatformHandle(new IntPtr(1), "Fake"),
             new PlatformGraphicsExternalImageProperties { Width = 1, Height = 1 });
@@ -113,7 +113,7 @@ public class CompositionDrawingSurfaceTests : ScopedTestBase
         var compositor = services.Compositor;
 
         var feature = new FakeExternalObjectsFeature();
-        var interop = new CompositionInterop(compositor, feature);
+        var interop = new CompositionInterop(compositor, compositor.Server.RenderInterface.Value, feature);
         var imported = interop.ImportImage(
             new PlatformHandle(new IntPtr(1), "Fake"),
             new PlatformGraphicsExternalImageProperties { Width = 1, Height = 1 });

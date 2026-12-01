@@ -12,9 +12,12 @@ internal class SkiaContext : IPlatformRenderInterfaceContext
 {
     private ISkiaGpu? _gpu;
 
-    public SkiaContext(ISkiaGpu? gpu)
+    private readonly bool _ownsGpu;
+
+    public SkiaContext(ISkiaGpu? gpu, bool ownsGpu = true)
     {
         _gpu = gpu;
+        _ownsGpu = ownsGpu;
 
         var features = new Dictionary<Type, object>();
         
@@ -42,7 +45,8 @@ internal class SkiaContext : IPlatformRenderInterfaceContext
     
     public void Dispose()
     {
-        _gpu?.Dispose();
+        if (_ownsGpu)
+            _gpu?.Dispose();
         _gpu = null;
     }
 

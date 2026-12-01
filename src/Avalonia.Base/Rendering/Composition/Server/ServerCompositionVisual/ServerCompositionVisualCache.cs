@@ -11,6 +11,7 @@ internal class ServerCompositionVisualCache
     private bool _needsFullReRender;
     private IDrawingContextLayerImpl? _layer;
     private IPlatformRenderInterfaceContext? _layerCreatedWithContext;
+    private IPlatformGraphicsContext? _layerGpu;
     private bool _layerHasTextAntialiasing;
     private PixelSize _desiredLayerSize;
     private double _scaleX, _scaleY;
@@ -36,7 +37,9 @@ internal class ServerCompositionVisualCache
 
     public void FreeResources()
     {
-        _layer?.Dispose();
+        PlatformRenderInterfaceContextManager.DisposeResource(_layerGpu, _layer);
+        _layer = null;
+        _layerGpu = null;
         _layerCreatedWithContext = null;
     }
 
@@ -164,9 +167,7 @@ internal class ServerCompositionVisualCache
             || _layer.PixelSize != _desiredLayerSize
             || _layerCreatedWithContext != renderContext)
         {
-            _layer?.Dispose();
-            _layer = null;
-            _layerCreatedWithContext = null;
+            FreeResources();
 
             if (_desiredLayerSize.Width < 1 || _desiredLayerSize.Height < 1)
             {
@@ -178,6 +179,7 @@ internal class ServerCompositionVisualCache
                 EnableClearType);
             _layerHasTextAntialiasing = EnableClearType;
             _layerCreatedWithContext = renderContext;
+            _layerGpu = Compositor.RenderInterface.GpuContext;
             _needsFullReRender = true;
         }
 

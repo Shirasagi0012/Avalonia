@@ -15,10 +15,11 @@ internal class CompositionInterop : ICompositionGpuInterop
 
     public CompositionInterop(
         Compositor compositor,
+        IPlatformRenderInterfaceContext context,
         IExternalObjectsRenderInterfaceContextFeature externalObjects)
     {
         _compositor = compositor;
-        _context = compositor.Server.RenderInterface.Value;
+        _context = context;
         DeviceLuid = externalObjects.DeviceLuid;
         DeviceUuid = externalObjects.DeviceUuid;
         _externalObjects = externalObjects;
@@ -35,6 +36,8 @@ internal class CompositionInterop : ICompositionGpuInterop
     public ICompositionImportedGpuImage ImportImage(IPlatformHandle handle,
         PlatformGraphicsExternalImageProperties properties)
     {
+        _compositor.Dispatcher.VerifyAccess();
+        _compositor.VerifyActive();
         handle = _externalObjectsWithHandleWrap?.WrapImageHandleOnAnyThread(handle, properties) ?? handle;
         return new CompositionImportedGpuImage(_compositor, _context, _externalObjects,
             () => _externalObjects.ImportImage(handle, properties), handle);
@@ -42,12 +45,15 @@ internal class CompositionInterop : ICompositionGpuInterop
 
     public ICompositionImportedGpuImage ImportImage(ICompositionImportableSharedGpuContextImage image)
     {
+        _compositor.VerifyActive();
         return new CompositionImportedGpuImage(_compositor, _context, _externalObjects,
             () => _externalObjects.ImportImage(image), null);
     }
 
     public ICompositionImportedGpuSemaphore ImportSemaphore(IPlatformHandle handle)
     {
+        _compositor.Dispatcher.VerifyAccess();
+        _compositor.VerifyActive();
         handle = _externalObjectsWithHandleWrap?.WrapSemaphoreHandleOnAnyThread(handle) ?? handle;
         return new CompositionImportedGpuSemaphore(handle, _compositor, _context, _externalObjects);
     }
@@ -57,7 +63,7 @@ internal class CompositionInterop : ICompositionGpuInterop
         throw new System.NotSupportedException();
     }
 
-    public bool IsLost => _context.IsLost;
+    public bool IsLost => _compositor.IsShuttingDown || _context.IsLost;
     public byte[]? DeviceLuid { get; set; }
     public byte[]? DeviceUuid { get; set; }
 }
@@ -80,7 +86,7 @@ abstract class CompositionGpuImportedObjectBase : ICompositionGpuImportedObject
         {
             using var _ = handle as IExternalObjectsWrappedGpuHandle;
             Import();
-        });
+        }, onCancel: () => (handle as IExternalObjectsWrappedGpuHandle)?.Dispose());
     }
     
     protected abstract void Import();
@@ -88,9 +94,9 @@ abstract class CompositionGpuImportedObjectBase : ICompositionGpuImportedObject
 
     public Task ImportCompleted { get; }
 
-    public bool IsLost => Context.IsLost;
+    public bool IsLost => Compositor.IsShuttingDown || Context.IsLost;
 
-    public ValueTask DisposeAsync() => new(Compositor.InvokeServerJobAsync(() =>
+    public ValueTask DisposeAsync() => new(Compositor.InvokeServerCleanupAsync(() =>
     {
         if (ImportCompleted.Status == TaskStatus.RanToCompletion)
             Dispose();

@@ -35,10 +35,10 @@ namespace Avalonia.Rendering.Composition
         internal ServerCompositor Server => _server;
         private CompositionBatch? _pendingBatch;
         private readonly object _pendingBatchLock = new();
-        private readonly List<Action> _pendingServerCompositorJobs = new();
-        private readonly List<Action> _pendingServerCompositorPostTargetJobs = new();
+        private readonly List<CompositionJob> _pendingServerCompositorJobs = new();
+        private readonly List<CompositionJob> _pendingServerCompositorPostTargetJobs = new();
+        private readonly ICompositorScheduler _scheduler;
         private readonly Action _triggerCommitRequested;
-
         internal IEasing DefaultEasing { get; }
 
         internal Dispatcher Dispatcher { get; }
@@ -72,7 +72,12 @@ namespace Avalonia.Rendering.Composition
             _batchMemoryPool = new(reclaimBuffersImmediately);
             _batchObjectPool = new(reclaimBuffersImmediately);
             _server = new ServerCompositor(loop, gpu, options, _batchObjectPool, _batchMemoryPool);
-            _triggerCommitRequested = () => scheduler.CommitRequested(this);
+            _scheduler = scheduler;
+            _triggerCommitRequested = () =>
+            {
+                if (!IsShuttingDown)
+                    scheduler.CommitRequested(this);
+            };
 
             DefaultEasing = new SplineEasing(new KeySpline(0.25, 0.1, 0.25, 1.0));
         }
@@ -90,6 +95,7 @@ namespace Avalonia.Rendering.Composition
         public CompositionBatch RequestCompositionBatchCommitAsync()
         {
             Dispatcher.VerifyAccess();
+            VerifyActive();
             if (_nextCommit == null)
             {
                 using var _ = NonPumpingLockHelper.Use();
@@ -106,17 +112,33 @@ namespace Avalonia.Rendering.Composition
             return _nextCommit;
         }
 
-        internal CompositionBatch Commit()
+        internal CompositionBatch? Commit()
         {
+            if (IsShuttingDown)
+                return null;
+
+            _commitDepth++;
             try
             {
                 return CommitCore();
             }
             finally
             {
-                if (_invokeBeforeCommitWrite.Count > 0)
-                    RequestCommitAsync();
-                AfterCommit?.Invoke();
+                try
+                {
+                    if (!IsShuttingDown)
+                    {
+                        if (_invokeBeforeCommitWrite.Count > 0)
+                            RequestCommitAsync();
+                        AfterCommit?.Invoke();
+                    }
+                }
+                finally
+                {
+                    _commitDepth--;
+                    if (IsShuttingDown && _commitDepth == 0)
+                        BeginServerShutdown();
+                }
             }
         }
         
@@ -144,7 +166,10 @@ namespace Avalonia.Rendering.Composition
                 throw;
             }
 
-            using (var writer = new BatchStreamWriter(_nextCommit.Changes, _batchMemoryPool, _batchObjectPool))
+            if (IsShuttingDown)
+                return commit;
+
+            using (var writer = new BatchStreamWriter(commit.Changes, _batchMemoryPool, _batchObjectPool))
             {
                 while(_objectSerializationQueue.TryDequeue(out var obj))
                 {
@@ -160,35 +185,9 @@ namespace Avalonia.Rendering.Composition
                     }
                 }
                 _objectSerializationHashSet.Clear();
-
-                if (_disposeOnNextBatch.Count != 0)
-                {
-                    writer.WriteObject(ServerCompositor.RenderThreadDisposeStartMarker);
-                    writer.Write(_disposeOnNextBatch.Count);
-                    foreach (var d in _disposeOnNextBatch)
-                        writer.WriteObject(d);
-                    _disposeOnNextBatch.Clear();
-                }
-
-                
-                static void SerializeServerJobs(BatchStreamWriter writer, List<Action> list, object startMarker, object endMarker)
-                {
-                    if (list.Count > 0)
-                    {
-                        writer.WriteObject(startMarker);
-                        foreach (var job in list)
-                            writer.WriteObject(job);
-                        writer.WriteObject(endMarker);
-                    }
-                    list.Clear();
-                }
-
-                SerializeServerJobs(writer, _pendingServerCompositorJobs, ServerCompositor.RenderThreadJobsStartMarker,
-                    ServerCompositor.RenderThreadJobsEndMarker);
-                SerializeServerJobs(writer, _pendingServerCompositorPostTargetJobs, ServerCompositor.RenderThreadPostTargetJobsStartMarker,
-                    ServerCompositor.RenderThreadPostTargetJobsEndMarker);
             }
-            
+            TransferBatchWork(commit);
+
             _nextCommit.CommittedAt = Server.Clock.Elapsed;
             _server.EnqueueBatch(_nextCommit);
             
@@ -209,6 +208,16 @@ namespace Avalonia.Rendering.Composition
             }
         }
         
+        private void TransferBatchWork(CompositionBatch batch)
+        {
+            batch.Changes.Disposals.AddRange(_disposeOnNextBatch);
+            _disposeOnNextBatch.Clear();
+            batch.Changes.Jobs.AddRange(_pendingServerCompositorJobs);
+            _pendingServerCompositorJobs.Clear();
+            batch.Changes.PostTargetJobs.AddRange(_pendingServerCompositorPostTargetJobs);
+            _pendingServerCompositorPostTargetJobs.Clear();
+        }
+
         /// <summary>
         /// This method submits a composition with a single dispose command outside the normal
         /// commit cycle. This is currently used for disposing CompositionTargets since we need to do that ASAP
@@ -217,13 +226,13 @@ namespace Avalonia.Rendering.Composition
         internal CompositionBatch OobDispose(CompositionObject obj)
         {
             using var _ = NonPumpingLockHelper.Use();
+            VerifyActive();
             obj.Dispose();
             var batch = new CompositionBatch();
-            using (var writer = new BatchStreamWriter(batch.Changes, _batchMemoryPool, _batchObjectPool))
+            if (obj.Server is IDisposable disposable)
             {
-                writer.WriteObject(ServerCompositor.RenderThreadDisposeStartMarker);
-                writer.Write(1);
-                writer.WriteObject(obj.Server);
+                _disposeOnNextBatch.Remove(disposable);
+                batch.Changes.Disposals.Add(disposable);
             }
 
             batch.CommittedAt = Server.Clock.Elapsed;
@@ -234,6 +243,7 @@ namespace Avalonia.Rendering.Composition
         internal void RegisterForSerialization(ICompositorSerializable compositionObject)
         {
             Dispatcher.VerifyAccess();
+            VerifyActive();
             if(_objectSerializationHashSet.Add(compositionObject))
                 _objectSerializationQueue.Enqueue(compositionObject);
             RequestCommitAsync();
@@ -241,6 +251,7 @@ namespace Avalonia.Rendering.Composition
 
         internal void DisposeOnNextBatch(SimpleServerObject obj)
         {
+            VerifyActive();
             if (obj is IDisposable disposable && _disposeOnNextBatch.Add(disposable))
                 RequestCommitAsync();
         }
@@ -254,48 +265,91 @@ namespace Avalonia.Rendering.Composition
         public void RequestCompositionUpdate(Action action)
         {
             Dispatcher.VerifyAccess();
+            VerifyActive();
             _invokeBeforeCommitWrite.Enqueue(action);
             RequestCommitAsync();
         }
 
-        internal void PostServerJob(Action job, bool postTarget = false)
+        internal void PostServerJob(Action job) => EnqueueJob(new(job, null), false);
+
+        private void EnqueueJob(CompositionJob job, bool postTarget)
         {
             Dispatcher.VerifyAccess();
+            VerifyActive();
             (postTarget ? _pendingServerCompositorPostTargetJobs : _pendingServerCompositorJobs).Add(job);
             RequestCommitAsync();
         }
 
-        internal Task InvokeServerJobAsync(Action job, bool postTarget = false) =>
+        internal Task InvokeServerJobAsync(Action job, bool postTarget = false, Action? onCancel = null) =>
             InvokeServerJobAsync<object?>(() =>
             {
                 job();
                 return null;
-            }, postTarget);
+            }, postTarget, onCancel);
 
-        internal Task<T> InvokeServerJobAsync<T>(Func<T> job, bool postTarget = false)
+        internal Task<T> InvokeServerJobAsync<T>(Func<T> job, bool postTarget = false, Action? onCancel = null)
         {
-            var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            PostServerJob(() =>
+            var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Run()
             {
                 try
                 {
-                    tcs.SetResult(job());
+                    completion.SetResult(job());
                 }
-                catch (Exception e)
+                catch (Exception error)
                 {
-                    tcs.TrySetException(e);
+                    completion.SetException(error);
                 }
-            }, postTarget);
-            return tcs.Task;
+            }
+
+            void Cancel()
+            {
+                try
+                {
+                    onCancel?.Invoke();
+                    completion.SetCanceled();
+                }
+                catch (Exception error)
+                {
+                    completion.SetException(error);
+                    throw;
+                }
+            }
+
+            EnqueueJob(new(Run, Cancel), postTarget);
+            return completion.Task;
         }
 
-        internal ValueTask<IReadOnlyDictionary<Type, object>> GetRenderInterfacePublicFeatures()
+        internal Task InvokeServerCleanupAsync(Action release)
         {
-            if (Server.AT_TryGetCachedRenderInterfaceFeatures() is { } rv)
+            var completion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Release()
+            {
+                try
+                {
+                    release();
+                    completion.SetResult(null);
+                }
+                catch (Exception error)
+                {
+                    completion.SetException(error);
+                    throw;
+                }
+            }
+
+            EnqueueJob(new(Release, Release), false);
+            return completion.Task;
+        }
+
+        internal ValueTask<IPlatformRenderInterfaceContext> GetRenderInterfaceContext()
+        {
+            VerifyActive();
+            if (Server.PublishedContext is { } rv)
                 return new(rv);
+            Dispatcher.VerifyAccess();
             if (!Loop.RunsInBackground)
-                return new(Server.RT_GetRenderInterfaceFeatures());
-            return new(InvokeServerJobAsync(Server.RT_GetRenderInterfaceFeatures));
+                return new(Server.RenderInterface.Value);
+            return new(InvokeServerJobAsync(() => Server.RenderInterface.Value));
         }
 
         /// <summary>
@@ -303,7 +357,7 @@ namespace Avalonia.Rendering.Composition
         /// </summary>
         public async ValueTask<object?> TryGetRenderInterfaceFeature(Type featureType)
         {
-            (await GetRenderInterfacePublicFeatures().ConfigureAwait(false)).TryGetValue(featureType, out var rv);
+            (await GetRenderInterfaceContext().ConfigureAwait(false)).PublicFeatures.TryGetValue(featureType, out var rv);
             return rv;
         }
 
@@ -323,13 +377,10 @@ namespace Avalonia.Rendering.Composition
         /// <returns></returns>
         public async ValueTask<ICompositionGpuInterop?> TryGetCompositionGpuInterop()
         {
-            var externalObjects =
-                (IExternalObjectsRenderInterfaceContextFeature?)await TryGetRenderInterfaceFeature(
-                    typeof(IExternalObjectsRenderInterfaceContextFeature)).ConfigureAwait(false);
-
-            if (externalObjects == null)
-                return null;
-            return new CompositionInterop(this, externalObjects);
+            var context = await GetRenderInterfaceContext().ConfigureAwait(false);
+            if (context.PublicFeatures.TryGetValue(typeof(IExternalObjectsRenderInterfaceContextFeature), out var feature))
+                return new CompositionInterop(this, context, (IExternalObjectsRenderInterfaceContextFeature)feature);
+            return null;
         }
 
         internal bool UnitTestIsRegisteredForSerialization(ICompositorSerializable serializable) =>
@@ -354,5 +405,6 @@ namespace Avalonia.Rendering.Composition
     internal interface ICompositorScheduler
     {
         void CommitRequested(Compositor compositor);
+        void CompositorShuttingDown(Compositor compositor) { }
     }
 }

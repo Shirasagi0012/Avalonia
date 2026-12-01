@@ -6,7 +6,7 @@ namespace Avalonia.Skia
     /// <summary>
     /// Adapts <see cref="ISkiaGpuRenderTarget"/> to be used within our rendering pipeline.
     /// </summary>
-    internal class SkiaGpuRenderTarget : IRenderTarget
+    internal class SkiaGpuRenderTarget : IRenderTarget, IPlatformGraphicsContextLostResource
     {
         private readonly ISkiaGpu _skiaGpu;
         private readonly ISkiaGpuRenderTarget _renderTarget;
@@ -16,6 +16,8 @@ namespace Avalonia.Skia
             _skiaGpu = skiaGpu;
             _renderTarget = renderTarget;
         }
+
+        public void Abandon() => IPlatformGraphicsContextLostResource.Abandon(_renderTarget);
 
         public void Dispose()
         {
