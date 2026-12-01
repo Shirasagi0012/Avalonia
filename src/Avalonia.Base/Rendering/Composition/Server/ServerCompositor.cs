@@ -239,12 +239,6 @@ namespace Avalonia.Rendering.Composition.Server
 
             ApplyEnqueuedRenderResourceChangesPass();
             
-            VisualOwnPropertiesUpdatePass();
-            
-            // Adorners need to be updated after own properties recompute pass,
-            // because they may depend on ancestor's transform chain to be consistent
-            AdornerUpdatePass();
-
             return Stopwatch.GetElapsedTime(compositorGlobalPassesStarted);
         }
         
@@ -260,6 +254,13 @@ namespace Avalonia.Rendering.Composition.Server
                     return true;
                 RenderInterface.EnsureValidBackendContext();
                 ExecuteServerJobs(_receivedJobQueue);
+
+                // Server jobs can invalidate visuals. Resolve their bounds and dependent adorner
+                // transforms before the targets collect damage for this frame.
+                var visualPassesStarted = Stopwatch.GetTimestamp();
+                VisualOwnPropertiesUpdatePass();
+                AdornerUpdatePass();
+                compositorGlobalPassesElapsed += Stopwatch.GetElapsedTime(visualPassesStarted);
 
                 foreach (var t in _activeTargets)
                 {
