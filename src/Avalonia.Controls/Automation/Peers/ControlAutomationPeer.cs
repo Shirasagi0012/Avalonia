@@ -13,7 +13,7 @@ namespace Avalonia.Automation.Peers
     public class ControlAutomationPeer : AutomationPeer
     {
         private IReadOnlyList<AutomationPeer>? _children;
-        private bool _childrenValid;
+        private WeakReference<AutomationPeer>[]? _invalidatedChildren;
         private AutomationPeer? _parent;
         private bool _parentValid;
 
@@ -61,24 +61,25 @@ namespace Avalonia.Automation.Peers
 
         protected override IReadOnlyList<AutomationPeer> GetOrCreateChildrenCore()
         {
-            var children = _children ?? Array.Empty<AutomationPeer>();
+            if (_children is not null)
+                return _children;
 
-            if (_childrenValid)
-                return children;
-
-            var newChildren = GetChildrenCore() ?? Array.Empty<AutomationPeer>();
-
-            foreach (var peer in children.Except(newChildren))
+            var children = GetChildrenCore() ?? Array.Empty<AutomationPeer>();
+            if (_invalidatedChildren is { } previous)
             {
-                if (peer.GetParent() == this)
-                    peer.TrySetParent(null);
+                _invalidatedChildren = null;
+                var current = new HashSet<AutomationPeer>(children);
+                foreach (var reference in previous)
+                {
+                    if (reference.TryGetTarget(out var peer) && !current.Contains(peer) && peer.GetParent() == this)
+                        peer.TrySetParent(null);
+                }
             }
 
-            foreach (var peer in newChildren)
+            foreach (var peer in children)
                 peer.TrySetParent(this);
 
-            _childrenValid = true;
-            return _children = newChildren;
+            return _children = children;
         }
 
         protected virtual IReadOnlyList<AutomationPeer>? GetChildrenCore()
@@ -171,7 +172,10 @@ namespace Avalonia.Automation.Peers
         /// </summary>
         protected void InvalidateChildren()
         {
-            _childrenValid = false;
+            // Keep weak references to reconcile parent links on the next query even if no accessibility client queries again.
+            if (_children is { Count: > 0 } previous)
+                _invalidatedChildren = previous.Select(static peer => new WeakReference<AutomationPeer>(peer)).ToArray();
+            _children = null;
             RaiseChildrenChangedEvent();
         }
 
