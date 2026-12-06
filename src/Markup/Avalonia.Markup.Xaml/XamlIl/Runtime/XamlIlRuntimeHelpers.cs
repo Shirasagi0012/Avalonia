@@ -104,46 +104,53 @@ namespace Avalonia.Markup.Xaml.XamlIl.Runtime
 
         private static IResourceNode[] AsResourceNodesStack(IAvaloniaXamlIlParentStackProvider provider)
         {
-            var buffer = s_resourceNodeBuffer ??= new List<IResourceNode>(8);
-            buffer.Clear();
+            var buffer = s_resourceNodeBuffer ?? new List<IResourceNode>(8);
+            s_resourceNodeBuffer = null;
 
-            if (provider is IAvaloniaXamlIlEagerParentStackProvider eagerProvider)
+            try
             {
-                var enumerator = new EagerParentStackEnumerator(eagerProvider);
-
-                while (enumerator.TryGetNextOfType<IResourceNode>() is { } node)
-                    buffer.Add(node);
-            }
-            else
-            {
-                foreach (var item in provider.Parents)
+                if (provider is IAvaloniaXamlIlEagerParentStackProvider eagerProvider)
                 {
-                    if (item is IResourceNode node)
+                    var enumerator = new EagerParentStackEnumerator(eagerProvider);
+
+                    while (enumerator.TryGetNextOfType<IResourceNode>() is { } node)
                         buffer.Add(node);
                 }
-            }
-
-            // The immediate parent should be last in the stack.
-            buffer.Reverse();
-
-            var lastParentStack = s_lastParentStack;
-
-            if (lastParentStack is null
-                || !lastParentStack.IsEquivalentTo(provider, buffer, out var resourceNodes))
-            {
-                resourceNodes = buffer.ToArray();
-
-                if (lastParentStack is null)
+                else
                 {
-                    lastParentStack = new LastParentStack();
-                    s_lastParentStack = lastParentStack;
+                    foreach (var item in provider.Parents)
+                    {
+                        if (item is IResourceNode node)
+                            buffer.Add(node);
+                    }
                 }
 
-                lastParentStack.Set(provider, resourceNodes);
-            }
+                // The immediate parent should be last in the stack.
+                buffer.Reverse();
 
-            buffer.Clear();
-            return resourceNodes;
+                var lastParentStack = s_lastParentStack;
+
+                if (lastParentStack is null
+                    || !lastParentStack.IsEquivalentTo(provider, buffer, out var resourceNodes))
+                {
+                    resourceNodes = buffer.ToArray();
+
+                    if (lastParentStack is null)
+                    {
+                        lastParentStack = new LastParentStack();
+                        s_lastParentStack = lastParentStack;
+                    }
+
+                    lastParentStack.Set(provider, resourceNodes);
+                }
+
+                return resourceNodes;
+            }
+            finally
+            {
+                buffer.Clear();
+                s_resourceNodeBuffer = buffer;
+            }
         }
 
         /// <summary>
