@@ -581,6 +581,42 @@ namespace Avalonia.Controls.UnitTests
             }
         }
 
+        [Fact]
+        public void Should_Close_And_Stop_Timer_When_Hovered_Control_Detaches()
+        {
+            using (UnitTestApplication.Start(TestServices.FocusableWindow))
+            {
+                var target = new Decorator()
+                {
+                    [ToolTip.TipProperty] = "Tip",
+                    [ToolTip.ShowDelayProperty] = 500
+                };
+
+                var scope = SetupWindow(target);
+                scope.MouseEnter(target);
+                Assert.NotEmpty(Dispatcher.SnapshotTimersForUnitTests());
+
+                scope.Window.Content = null;
+
+                Assert.Empty(Dispatcher.SnapshotTimersForUnitTests());
+                Assert.False(ToolTip.GetIsOpen(target));
+
+                var openTarget = new Decorator()
+                {
+                    [ToolTip.TipProperty] = "Tip",
+                    [ToolTip.ShowDelayProperty] = 0
+                };
+                scope.Window.Content = openTarget;
+                scope.Window.UpdateLayout();
+                scope.MouseEnter(openTarget);
+                AssertToolTipOpen(openTarget);
+
+                scope.Window.Content = null;
+
+                Assert.False(ToolTip.GetIsOpen(openTarget));
+            }
+        }
+
         protected ToolTipTestScope SetupWindow(Control windowContent, [CallerMemberName] string? testName = null)
         {
             var windowImpl = MockWindowingPlatform.CreateWindowMock();

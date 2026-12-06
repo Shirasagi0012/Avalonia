@@ -32,6 +32,7 @@ namespace Avalonia.Controls
         {
             StopTimer();
             CancelPendingClose();
+            SetTipControl(null);
             _subscriptions.Dispose();
         }
 
@@ -146,9 +147,29 @@ namespace Avalonia.Controls
             }
 
             OnTipControlChanged(_tipControl, newControl);
-            _tipControl = newControl;
+            SetTipControl(newControl);
             _pointerOverTip = false;
             _pointerOverOwner = false;
+        }
+
+        private void SetTipControl(Control? control)
+        {
+            if (_tipControl == control)
+                return;
+
+            if (_tipControl != null)
+                _tipControl.DetachedFromVisualTree -= TipControlDetachedFromVisualTree;
+
+            _tipControl = control;
+
+            if (_tipControl != null)
+                _tipControl.DetachedFromVisualTree += TipControlDetachedFromVisualTree;
+        }
+
+        private void TipControlDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+        {
+            if (ReferenceEquals(sender, _tipControl))
+                CloseCurrentTip();
         }
 
         private void SchedulePendingClose()
@@ -172,8 +193,10 @@ namespace Avalonia.Controls
         private void CloseCurrentTip()
         {
             StopTimer();
-            _tipControl?.ClearValue(ToolTip.IsOpenProperty);
-            _tipControl = null;
+            CancelPendingClose();
+            var tipControl = _tipControl;
+            SetTipControl(null);
+            tipControl?.ClearValue(ToolTip.IsOpenProperty);
             _pointerOverTip = false;
             _pointerOverOwner = false;
         }
