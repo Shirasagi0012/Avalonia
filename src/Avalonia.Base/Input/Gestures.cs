@@ -1,5 +1,4 @@
 using System;
-using System.Threading;
 using Avalonia.Interactivity;
 using Avalonia.Reactive;
 using Avalonia.Threading;
@@ -30,13 +29,21 @@ namespace Avalonia.Input
         private static readonly WeakReference<object?> s_lastPress = new WeakReference<object?>(null);
         private static Point s_lastPressPoint;
         private static Point s_lastPressRootPoint;
-        private static CancellationTokenSource? s_holdCancellationToken;
+        private static IDisposable? s_holdTimer;
+
         static Gestures()
         {
             InputElement.PointerPressedEvent.RouteFinished.Subscribe(PointerPressed);
             InputElement.PointerReleasedEvent.RouteFinished.Subscribe(PointerReleased);
             InputElement.PointerMovedEvent.RouteFinished.Subscribe(PointerMoved);
         }
+
+        private static void CancelHoldTimer()
+        {
+            s_holdTimer?.Dispose();
+            s_holdTimer = null;
+        }
+
         private static object? GetCaptured(RoutedEventArgs? args)
         {
             if (args is not PointerEventArgs pointerEventArgs)
@@ -46,27 +53,23 @@ namespace Avalonia.Input
 
         private static void PointerPressed(RoutedEventArgs ev)
         {
-            if (GetCaptured(ev) is not { } source)
-            {
-                return;
-            }
-
             if (ev.Route == RoutingStrategies.Bubble)
             {
+                CancelHoldTimer();
+                if (GetCaptured(ev) is not { } source)
+                    return;
+
                 var e = (PointerPressedEventArgs)ev;
                 var visual = (Visual)source;
 
-                if (s_gestureState != null)
+                var previous = s_gestureState;
+                s_gestureState = null;
+                if (previous is { Type: GestureStateType.Holding } holding && source is Interactive interactive)
                 {
-                    if (s_gestureState.Value.Type == GestureStateType.Holding && source is Interactive i)
-                    {
-                        Holding?.Invoke(i, new HoldingRoutedEventArgs(HoldingState.Canceled, s_lastPressPoint, s_gestureState.Value.Pointer.Type, e));
-                    }
-                    s_holdCancellationToken?.Cancel();
-                    s_holdCancellationToken?.Dispose();
-                    s_holdCancellationToken = null;
-
-                    s_gestureState = null;
+                    Holding?.Invoke(interactive, new HoldingRoutedEventArgs(HoldingState.Canceled, s_lastPressPoint, holding.Pointer.Type, e));
+                    // A handler can start another press and install its own hold timer.
+                    if (s_gestureState != null)
+                        return;
                 }
 
                 if (e.ClickCount % 2 == 1)
@@ -75,16 +78,15 @@ namespace Avalonia.Input
                     s_lastPress.SetTarget(source);
                     s_lastPressPoint = e.GetPosition((Visual)source);
                     s_lastPressRootPoint = e.GetPosition(null);
-                    s_holdCancellationToken = new CancellationTokenSource();
-                    var token = s_holdCancellationToken.Token;
                     var settings = visual.GetPlatformSettings();
 
                     if (settings != null)
                     {
-                        DispatcherTimer.RunOnce(() =>
+                        s_holdTimer = DispatcherTimer.RunOnce(() =>
                         {
-                            if (s_gestureState != null && !token.IsCancellationRequested && source is InputElement i && InputElement.GetIsHoldingEnabled(i) &&
-                            (e.Pointer.Type != PointerType.Mouse || InputElement.GetIsHoldWithMouseEnabled(i)))
+                            CancelHoldTimer();
+                            if (s_gestureState != null && source is InputElement i && InputElement.GetIsHoldingEnabled(i) &&
+                                (e.Pointer.Type != PointerType.Mouse || InputElement.GetIsHoldWithMouseEnabled(i)))
                             {
                                 s_gestureState = new GestureState(GestureStateType.Holding, s_gestureState.Value.Pointer);
                                 Holding?.Invoke(i, new HoldingRoutedEventArgs(HoldingState.Started, s_lastPressPoint, s_gestureState.Value.Pointer.Type, e));
@@ -109,6 +111,7 @@ namespace Avalonia.Input
         {
             if (ev.Route == RoutingStrategies.Bubble)
             {
+                CancelHoldTimer();
                 var e = (PointerReleasedEventArgs)ev;
 
                 var source = GetCaptured(ev);
@@ -124,11 +127,13 @@ namespace Avalonia.Input
                     var tapRect = new Rect(s_lastPressRootPoint, new Size())
                         .Inflate(new Thickness(tapSize.Width, tapSize.Height));
 
+                    var previous = s_gestureState;
+                    s_gestureState = null;
                     if (tapRect.ContainsExclusive(e.GetPosition(null)))
                     {
-                        if (s_gestureState?.Type == GestureStateType.Holding)
+                        if (previous is { Type: GestureStateType.Holding } holding)
                         {
-                            Holding?.Invoke(i, new HoldingRoutedEventArgs(HoldingState.Completed, s_lastPressPoint, s_gestureState.Value.Pointer.Type, e));
+                            Holding?.Invoke(i, new HoldingRoutedEventArgs(HoldingState.Completed, s_lastPressPoint, holding.Pointer.Type, e));
 
                             RightTapped?.Invoke(i, new TappedEventArgs(InputElement.RightTappedEvent, e));
                         }
@@ -138,17 +143,12 @@ namespace Avalonia.Input
                         }
                         //GestureStateType.DoubleTapped needed here to prevent invoking Tapped event when DoubleTapped is called.
                         //This behaviour matches UWP behaviour.
-                        else if (s_gestureState?.Type != GestureStateType.DoubleTapped)
+                        else if (previous?.Type != GestureStateType.DoubleTapped)
                         {
                             Tapped?.Invoke(i, new TappedEventArgs(InputElement.TappedEvent, e));
                         }
                     }
-                    s_gestureState = null;
                 }
-
-                s_holdCancellationToken?.Cancel();
-                s_holdCancellationToken?.Dispose();
-                s_holdCancellationToken = null;
             }
         }
 
@@ -160,7 +160,10 @@ namespace Avalonia.Input
                 var source = GetCaptured(e);
                 if (s_lastPress.TryGetTarget(out var target))
                 {
-                    if (e.Pointer == s_gestureState?.Pointer && source is Interactive i)
+                    // Keep the DoubleTapped state so that Tapped isn't raised on release.
+                    if (e.Pointer == s_gestureState?.Pointer &&
+                        s_gestureState.Value.Type != GestureStateType.DoubleTapped &&
+                        source is Interactive i)
                     {
                         var holdSize = new Size(4, 4);
                         var holdRect = new Rect(s_lastPressRootPoint, new Size())
@@ -171,15 +174,13 @@ namespace Avalonia.Input
                             return;
                         }
 
-                        if (s_gestureState.Value.Type == GestureStateType.Holding)
-                        {
-                            Holding?.Invoke(i, new HoldingRoutedEventArgs(HoldingState.Canceled, s_lastPressPoint, s_gestureState.Value.Pointer.Type, e));
-                        }
-
-                        s_holdCancellationToken?.Cancel();
-                        s_holdCancellationToken?.Dispose();
-                        s_holdCancellationToken = null;
+                        var previous = s_gestureState.Value;
                         s_gestureState = null;
+                        CancelHoldTimer();
+                        if (previous.Type == GestureStateType.Holding)
+                        {
+                            Holding?.Invoke(i, new HoldingRoutedEventArgs(HoldingState.Canceled, s_lastPressPoint, previous.Pointer.Type, e));
+                        }
                     }
                 }
             }

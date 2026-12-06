@@ -261,6 +261,39 @@ namespace Avalonia.Base.UnitTests.Input
             Assert.Equal(new[] { "bp", "dp", "br", "dr", "bt", "dt", "bp", "dp", "bdt", "ddt" }, result);
         }
 
+        [Theory]
+        [InlineData(PointerType.Touch, 56)]
+        [InlineData(PointerType.Touch, 50)]
+        [InlineData(PointerType.Pen, 56)]
+        [InlineData(PointerType.Pen, 50)]
+        public void Tapped_Should_Not_Be_Raised_After_DoubleTapped_When_Pointer_Moves_Slightly(
+            PointerType pointerType,
+            double secondPressX)
+        {
+            var settings = new Mock<DefaultPlatformSettings> { CallBase = true };
+            settings.Setup(x => x.GetTapSize(It.IsAny<PointerType>())).Returns(new Size(10, 10));
+
+            using var app = UnitTestApplication.Start(new TestServices(platformSettings: settings.Object));
+
+            Border border = new Border();
+            var root = new TestRoot
+            {
+                Child = border
+            };
+            var result = new List<string>();
+            var pointer = new MouseTestHelper(pointerType);
+
+            root.AddHandler(InputElement.TappedEvent, (_, _) => result.Add("t"));
+            root.AddHandler(InputElement.DoubleTappedEvent, (_, _) => result.Add("dt"));
+
+            pointer.Click(border, position: new Point(50, 50));
+            pointer.Down(border, position: new Point(secondPressX, 50), clickCount: 2);
+            pointer.Move(border, new Point(56, 50));
+            pointer.Up(border, position: new Point(56, 50));
+
+            Assert.Equal(new[] { "t", "dt" }, result);
+        }
+
         [Fact]
         public void Tapped_Should_Not_Be_Raised_On_DoubleTapped_Release()
         {
@@ -494,13 +527,14 @@ namespace Avalonia.Base.UnitTests.Input
 
             _mouse.Down(border);
             Assert.False(raised);
+            var timer = Assert.Single(Dispatcher.SnapshotTimersForUnitTests());
+            Assert.Equal(iSettingsMock.Object.HoldWaitDuration, timer.Interval);
 
             _mouse.Up(border);
             Assert.False(raised);
 
-            // Verify timer duration, but execute it immediately.
-            var timer = Assert.Single(Dispatcher.SnapshotTimersForUnitTests());
-            Assert.Equal(iSettingsMock.Object.HoldWaitDuration, timer.Interval);
+            Assert.False(timer.IsEnabled);
+            Assert.Empty(Dispatcher.SnapshotTimersForUnitTests());
             timer.ForceFire();
 
             Assert.False(raised);
@@ -525,20 +559,41 @@ namespace Avalonia.Base.UnitTests.Input
             };
             var raised = false;
 
-            root.AddHandler(InputElement.HoldingEvent, (_, e) => raised = e.HoldingState == HoldingState.Completed);
+            root.AddHandler(InputElement.HoldingEvent, (_, e) => raised = e.HoldingState == HoldingState.Started);
 
             _mouse.Down(border);
             Assert.False(raised);
+            var timer = Assert.Single(Dispatcher.SnapshotTimersForUnitTests());
+            Assert.Equal(iSettingsMock.Object.HoldWaitDuration, timer.Interval);
 
             _mouse.Move(border, position: new Point(20, 20));
             Assert.False(raised);
 
-            // Verify timer duration, but execute it immediately.
-            var timer = Assert.Single(Dispatcher.SnapshotTimersForUnitTests());
-            Assert.Equal(iSettingsMock.Object.HoldWaitDuration, timer.Interval);
+            Assert.False(timer.IsEnabled);
+            Assert.Empty(Dispatcher.SnapshotTimersForUnitTests());
             timer.ForceFire();
 
             Assert.False(raised);
+        }
+
+        [Fact]
+        public void Press_From_Tapped_Handler_Keeps_Its_Own_Hold_Timer()
+        {
+            var settings = new Mock<DefaultPlatformSettings> { CallBase = true };
+            using var app = UnitTestApplication.Start(new TestServices(platformSettings: settings.Object));
+            var border = new Border();
+            var root = new TestRoot { Child = border };
+            var next = new MouseTestHelper(PointerType.Touch);
+            var states = new List<HoldingState>();
+            root.AddHandler(InputElement.TappedEvent, (_, _) => next.Down(border));
+            root.AddHandler(InputElement.HoldingEvent, (_, e) => states.Add(e.HoldingState));
+
+            _mouse.Click(border);
+            Assert.Single(Dispatcher.SnapshotTimersForUnitTests()).ForceFire();
+            next.Up(border);
+
+            Assert.Equal(new[] { HoldingState.Started, HoldingState.Completed }, states);
+            Assert.Empty(Dispatcher.SnapshotTimersForUnitTests());
         }
 
         [Fact]
