@@ -20,8 +20,8 @@ namespace Avalonia.Input
         /// This property is set on the control which defines a focus scope and tracks the currently
         /// focused element within that scope.
         /// </remarks>
-        private static readonly AttachedProperty<IInputElement> FocusedElementProperty =
-            AvaloniaProperty.RegisterAttached<FocusManager, StyledElement, IInputElement>("FocusedElement");
+        private static readonly AttachedProperty<WeakReference<IInputElement>?> FocusedElementProperty =
+            AvaloniaProperty.RegisterAttached<FocusManager, StyledElement, WeakReference<IInputElement>?>("FocusedElement");
 
         private StyledElement? _focusRoot;
 
@@ -78,9 +78,10 @@ namespace Avalonia.Input
                 return FocusCore(keyboardDevice, element, method, keyModifiers);
             }
 
-            if (_focusRoot?.GetValue(FocusedElementProperty) is { } restore && restore != Current)
+            if (_focusRoot?.GetValue(FocusedElementProperty) is { } reference &&
+                (!reference.TryGetTarget(out var restore) || restore != Current))
             {
-                if (!CanFocus(restore))
+                if (restore is null || !CanFocus(restore))
                 {
                     // Previous effective focus is no longer part of the focus root's visual tree. We clear the focused element
                     _focusRoot.ClearValue(FocusedElementProperty);
@@ -119,7 +120,7 @@ namespace Avalonia.Input
             {
                 if (GetFocusScope(effectivelyFocusedElement) is { } scope)
                 {
-                    scope.SetValue(FocusedElementProperty, effectivelyFocusedElement);
+                    scope.SetValue(FocusedElementProperty, new WeakReference<IInputElement>(effectivelyFocusedElement));
                     _focusRoot = GetFocusRoot(scope);
                 }
 
@@ -133,22 +134,28 @@ namespace Avalonia.Input
 
         internal void ClearFocusOnElementRemoved(IInputElement removedElement, Visual oldParent)
         {
-            if (oldParent is IInputElement parentElement &&
-                GetFocusScope(parentElement) is StyledElement scope &&
-                scope.GetValue(FocusedElementProperty) is IInputElement focused &&
-                focused == removedElement)
-            {
-                scope.ClearValue(FocusedElementProperty);
-            }
+            if (oldParent is IInputElement parentElement)
+                ClearRememberedFocus(GetFocusScope(parentElement), removedElement);
+
+            // A subtree can already be detached when a descendant receives its notification.
+            ClearRememberedFocus(_focusRoot, removedElement);
+            if (ContentRoot is StyledElement contentRoot && contentRoot != _focusRoot)
+                ClearRememberedFocus(contentRoot, removedElement);
 
             if (Current == removedElement)
                 Focus(null);
         }
 
+        private static void ClearRememberedFocus(StyledElement? scope, IInputElement removedElement)
+        {
+            if (scope?.GetValue(FocusedElementProperty)?.TryGetTarget(out var focused) == true && focused == removedElement)
+                scope.ClearValue(FocusedElementProperty);
+        }
+
         [PrivateApi]
         public IInputElement? GetFocusedElement(IFocusScope scope)
         {
-            return (scope as StyledElement)?.GetValue(FocusedElementProperty);
+            return (scope as StyledElement)?.GetValue(FocusedElementProperty)?.TryGetTarget(out var focused) == true ? focused : null;
         }
 
         /// <summary>
@@ -212,9 +219,15 @@ namespace Avalonia.Input
             ValidateDirection(direction);
 
             var focusOptions = ToFocusOptions(options, true);
-            var result = FindAndSetNextFocus(options?.FocusedElement ?? Current, direction, focusOptions);
-            _reusableFocusOptions = focusOptions;
-            return result;
+            try
+            {
+                return FindAndSetNextFocus(options?.FocusedElement ?? Current, direction, focusOptions);
+            }
+            finally
+            {
+                focusOptions.Reset();
+                _reusableFocusOptions = focusOptions;
+            }
         }
 
         /// <summary>
@@ -363,9 +376,15 @@ namespace Avalonia.Input
             ValidateDirection(direction);
 
             var focusOptions = ToFocusOptions(options, false);
-            var result = FindNextFocus(options?.FocusedElement ?? Current, direction, focusOptions);
-            _reusableFocusOptions = focusOptions;
-            return result;
+            try
+            {
+                return FindNextFocus(options?.FocusedElement ?? Current, direction, focusOptions);
+            }
+            finally
+            {
+                focusOptions.Reset();
+                _reusableFocusOptions = focusOptions;
+            }
         }
 
         private static void ValidateDirection(NavigationDirection direction)
@@ -389,14 +408,8 @@ namespace Avalonia.Input
 
         private XYFocusOptions ToFocusOptions(FindNextElementOptions? options, bool updateManifold)
         {
-            // XYFocus only uses the options and never modifies them; we can cache and reset them between calls.
-            var focusOptions = _reusableFocusOptions;
+            var focusOptions = _reusableFocusOptions ?? new XYFocusOptions();
             _reusableFocusOptions = null;
-
-            if (focusOptions is null)
-                focusOptions = new XYFocusOptions();
-            else
-                focusOptions.Reset();
 
             if (options is not null)
             {

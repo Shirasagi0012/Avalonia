@@ -563,13 +563,13 @@ namespace Avalonia.Input
         /// <inheritdoc/>
         protected override void OnDetachedFromVisualTreeCore(VisualTreeAttachmentEventArgs e)
         {
+            var wasFocused = IsFocused;
             base.OnDetachedFromVisualTreeCore(e);
 
-            if (IsFocused)
+            if (wasFocused || IsFocused)
             {
-                var root = e.AttachmentPoint ?? e.RootVisual;
-                (((FocusManager?)e.PresentationSource.InputRoot.FocusManager) ?? 
-                    FocusManager.GetFocusManager(this))?.ClearFocusOnElementRemoved(this, root);
+                var manager = (FocusManager?)e.PresentationSource.InputRoot.FocusManager ?? FocusManager.GetFocusManager(this);
+                manager?.ClearFocusOnElementRemoved(this, e.AttachmentPoint ?? e.RootVisual);
             }
 
             IsKeyboardFocusWithin = false;
