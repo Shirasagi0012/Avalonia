@@ -128,9 +128,22 @@ namespace Avalonia.Rendering.Composition
             var commit = _nextCommit ??= new();
 
             (_invokeBeforeCommitRead, _invokeBeforeCommitWrite) = (_invokeBeforeCommitWrite, _invokeBeforeCommitRead);
-            while (_invokeBeforeCommitRead.Count > 0)
-                _invokeBeforeCommitRead.Dequeue()();
-            
+            try
+            {
+                while (_invokeBeforeCommitRead.TryDequeue(out var update))
+                    update();
+            }
+            catch
+            {
+                // Serialization has not started. Retry the same batch, with unvisited updates
+                // ahead of those requested by callbacks in this pass.
+                while (_invokeBeforeCommitWrite.TryDequeue(out var update))
+                    _invokeBeforeCommitRead.Enqueue(update);
+                (_invokeBeforeCommitRead, _invokeBeforeCommitWrite) = (_invokeBeforeCommitWrite, _invokeBeforeCommitRead);
+                _triggerCommitRequested();
+                throw;
+            }
+
             using (var writer = new BatchStreamWriter(_nextCommit.Changes, _batchMemoryPool, _batchObjectPool))
             {
                 while(_objectSerializationQueue.TryDequeue(out var obj))

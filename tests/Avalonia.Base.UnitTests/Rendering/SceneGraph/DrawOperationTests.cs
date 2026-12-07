@@ -347,6 +347,24 @@ namespace Avalonia.Base.UnitTests.Rendering.SceneGraph
         }
 
         [Fact]
+        public void Recorder_Can_Be_Reused_After_Discarding_An_Unclosed_Scope()
+        {
+            var ctx = new TestContext(_services);
+            using var recorder = ctx.Context;
+            recorder.PushClip(new Rect(0, 0, 1, 1));
+            recorder.DrawRectangle(Brushes.Black, null, new Rect(0, 0, 20, 20));
+            recorder.Reset();
+
+            using (recorder.PushOpacity(0.5))
+                recorder.DrawRectangle(Brushes.Black, null, new Rect(10, 10, 10, 10));
+            using var result = recorder.GetRenderResults();
+
+            Assert.NotNull(result);
+            Assert.True(result.HitTest(new Point(15, 15)));
+            Assert.False(result.HitTest(new Point(5, 5)));
+        }
+
+        [Fact]
         public void Custom_Draw_Operation_Disposed_When_RenderData_Disposed_Before_Commit()
         {
             var op = new TrackingCustomOp();

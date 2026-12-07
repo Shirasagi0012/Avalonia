@@ -187,13 +187,13 @@ internal class CompositingRenderer : IRendererWithCompositor, IHitTester
         QueueUpdate();
     }
 
-    private void UpdateCore()
+    private void UpdateDirtyVisuals()
     {
-        _queuedUpdate = false;
         foreach (var visual in _dirty)
         {
+            _dirty.Remove(visual);
             var comp = visual.CompositionVisual;
-            if(comp == null)
+            if (comp == null)
                 continue;
             
             visual.SynchronizeCompositionProperties();
@@ -208,14 +208,32 @@ internal class CompositingRenderer : IRendererWithCompositor, IHitTester
                 _recorder.Reset();
             }
             
+            _recalculateChildren.Remove(visual);
             visual.SynchronizeCompositionChildVisuals();
         }
-        foreach(var v in _recalculateChildren)
-            if (!_dirty.Contains(v))
-                v.SynchronizeCompositionChildVisuals();
+        foreach (var visual in _recalculateChildren)
+        {
+            _recalculateChildren.Remove(visual);
+            visual.SynchronizeCompositionChildVisuals();
+        }
         _dirty.Clear();
         _recalculateChildren.Clear();
-        
+    }
+
+    private void UpdateCore()
+    {
+        _queuedUpdate = false;
+        try
+        {
+            UpdateDirtyVisuals();
+        }
+        catch
+        {
+            // Finish the remaining visuals and publish the scene in the next update.
+            QueueUpdate();
+            throw;
+        }
+
         CompositionTarget.Size = _root.ClientSize;
         CompositionTarget.Scaling = _root.RenderScaling;
         

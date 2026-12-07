@@ -260,16 +260,10 @@ internal class RenderDataDrawingContext : DrawingContext
 
     protected override void PopEffectCore() => PopCore();
 
-    private void FlushStack()
-    {
-        while (_pushStack is { Count: > 0 })
-            PopCore();
-    }
-
     public CompositionRenderData? GetRenderResults()
     {
         Debug.Assert(_compositor != null);
-        FlushStack();
+        PopAll();
 
         var rv = _renderData;
         if (rv == null)
@@ -296,7 +290,7 @@ internal class RenderDataDrawingContext : DrawingContext
     {
         Debug.Assert(_compositor == null);
         Debug.Assert(_renderData == null);
-        FlushStack();
+        PopAll();
 
         if (_stream is not { OpcodeLength: > 0 })
         {
@@ -312,16 +306,19 @@ internal class RenderDataDrawingContext : DrawingContext
 
     public void Reset()
     {
+        PopAll();
         if (_renderData != null)
         {
             _renderData.Dispose();
             _renderData = null;
         }
-        else
-            _stream?.Dispose();
+        else if (_stream != null)
+        {
+            _stream.DisposeResources();
+            _stream.Dispose();
+        }
 
         _stream = null;
-        _pushStack?.Clear();
         _resourcesHashSet?.Clear();
     }
 

@@ -22,17 +22,19 @@ namespace Avalonia.Media
 
         public void Dispose()
         {
+            PopAll();
             if (_states != null)
-            {
-                while (_states.Count > 0)
-                    _states.Pop().Dispose();
-
                 StateStackPool.ReturnAndSetNull(ref _states);
-            }
 
             DisposeCore();
         }
         
+        private protected void PopAll()
+        {
+            while (_states is { Count: > 0 })
+                _states.Pop().Dispose();
+        }
+
         protected abstract void DisposeCore();
         
         /// <summary>

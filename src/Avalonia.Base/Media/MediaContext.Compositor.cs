@@ -27,7 +27,16 @@ partial class MediaContext
         // from our FireInvokeOnRenderCallbacks loop, so we clean the commit request flag before rendering so
         // it can be set again
         _requestedCommits.Remove(compositor);
-        var commit = compositor.Commit();
+        CompositionBatch commit;
+        try
+        {
+            commit = compositor.Commit();
+        }
+        catch
+        {
+            SchedulePendingRenderAfterFailure();
+            throw;
+        }
        
         _pendingCompositionBatches[compositor] = commit;
         commit.Processed.ContinueWith(_ =>
