@@ -76,6 +76,89 @@ public partial class DispatcherTests : ScopedTestBase
         Assert.True(executed);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(nameof(Dispatcher.UnhandledExceptionFilter))]
+    [InlineData(nameof(Dispatcher.UnhandledException))]
+    public void DispatcherReleasesExceptionAfterDispatch(string? throwingEvent)
+    {
+        WeakReference? exception = null;
+        _uiThread.UnhandledExceptionFilter += (_, args) => exception = new WeakReference(args.Exception);
+        _uiThread.UnhandledException += (_, args) => args.Handled = true;
+
+        void Dispatch() => _uiThread.GetContextWithPriority(DispatcherPriority.Send).Send(_ => ThrowAnException(), null);
+
+        if (throwingEvent == nameof(Dispatcher.UnhandledExceptionFilter))
+        {
+            _uiThread.UnhandledExceptionFilter += (_, _) => throw new InvalidOperationException();
+            Assert.Throws<Exception>(Dispatch);
+        }
+        else if (throwingEvent == nameof(Dispatcher.UnhandledException))
+        {
+            _uiThread.UnhandledException += (_, _) => throw new InvalidOperationException();
+            Assert.Throws<InvalidOperationException>(Dispatch);
+        }
+        else
+        {
+            Dispatch();
+        }
+
+        GC.Collect();
+        Assert.NotNull(exception);
+        Assert.False(exception.IsAlive);
+        GC.KeepAlive(_uiThread);
+    }
+
+    [Fact]
+    public void ReentrantExceptionFilterPreservesOuterExceptionAndRequestCatch()
+    {
+        var outer = new InvalidOperationException();
+        var inner = new InvalidOperationException();
+        Exception? afterNestedDispatch = null;
+        _uiThread.UnhandledExceptionFilter += (_, args) =>
+        {
+            if (args.Exception == outer)
+            {
+                args.RequestCatch = false;
+                SendException(inner);
+                afterNestedDispatch = args.Exception;
+            }
+        };
+        _uiThread.UnhandledException += (_, args) => args.Handled = true;
+
+        Assert.Same(outer, Assert.Throws<InvalidOperationException>(() => SendException(outer)));
+        Assert.Same(outer, afterNestedDispatch);
+    }
+
+    [Fact]
+    public void ReentrantExceptionHandlerPreservesOuterExceptionAndHandled()
+    {
+        var outer = new InvalidOperationException();
+        var inner = new InvalidOperationException();
+        Exception? afterNestedDispatch = null;
+        _uiThread.UnhandledException += (_, args) =>
+        {
+            if (args.Exception == outer)
+            {
+                SendException(inner);
+                afterNestedDispatch = args.Exception;
+            }
+            else
+            {
+                args.Handled = true;
+            }
+        };
+
+        Assert.Same(outer, Assert.Throws<InvalidOperationException>(() => SendException(outer)));
+        Assert.Same(outer, afterNestedDispatch);
+    }
+
+    private void SendException(Exception exception)
+    {
+        var context = _uiThread.GetContextWithPriority(DispatcherPriority.Send);
+        context.Send(static state => throw (Exception)state!, exception);
+    }
+
     [Fact]
     public void SyncContextExceptionCanBeHandledWithPost()
     {

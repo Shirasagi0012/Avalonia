@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Diagnostics;
 
 namespace Avalonia.Threading;
 
@@ -24,6 +23,7 @@ public sealed class DispatcherUnhandledExceptionFilterEventArgs : DispatcherEven
 
     /// <summary>
     /// Gets the exception that was raised when executing code by way of the dispatcher.
+    /// This value is available during the event callback.
     /// </summary>
     public Exception Exception => _exception!;
 
@@ -56,10 +56,9 @@ public sealed class DispatcherUnhandledExceptionFilterEventArgs : DispatcherEven
         }
     }
 
-    internal void Initialize(Exception exception, bool requestCatch)
+    internal (Exception? Exception, bool RequestCatch) State
     {
-        Debug.Assert(exception != null);
-        _exception = exception;
-        _requestCatch = requestCatch;
+        get => (_exception, _requestCatch);
+        set => (_exception, _requestCatch) = value;
     }
 }

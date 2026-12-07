@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Diagnostics;
-using Avalonia.Interactivity;
 
 namespace Avalonia.Threading;
 
@@ -14,18 +12,18 @@ public delegate void DispatcherUnhandledExceptionEventHandler(object sender, Dis
 /// </summary>
 public sealed class DispatcherUnhandledExceptionEventArgs : DispatcherEventArgs
 {
-    private Exception _exception;
+    private Exception? _exception;
     private bool _handled;
 
     internal DispatcherUnhandledExceptionEventArgs(Dispatcher dispatcher) : base(dispatcher)
     {
-        _exception = null!;
     }
 
     /// <summary>
     /// Gets the exception that was raised when executing code by way of the dispatcher.
+    /// This value is available during the event callback.
     /// </summary>
-    public Exception Exception => _exception;
+    public Exception Exception => _exception!;
     
     /// <summary>
     /// Gets or sets whether the exception event has been handled.
@@ -46,10 +44,9 @@ public sealed class DispatcherUnhandledExceptionEventArgs : DispatcherEventArgs
         }
     }
 
-    internal void Initialize(Exception exception, bool handled)
+    internal (Exception? Exception, bool Handled) State
     {
-        Debug.Assert(exception != null);
-        _exception = exception;
-        _handled = handled;
+        get => (_exception, _handled);
+        set => (_exception, _handled) = value;
     }
 }

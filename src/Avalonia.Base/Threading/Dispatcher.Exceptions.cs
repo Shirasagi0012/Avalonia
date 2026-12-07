@@ -10,8 +10,8 @@ public partial class Dispatcher
     // Pre-allocated arguments for exception handling.
     // This helps avoid allocations in the handler code, a potential
     // source of secondary exceptions (i.e. in Out-Of-Memory cases).
-    private DispatcherUnhandledExceptionEventArgs _unhandledExceptionEventArgs;
-    private DispatcherUnhandledExceptionFilterEventArgs _exceptionFilterEventArgs;
+    private readonly DispatcherUnhandledExceptionEventArgs _unhandledExceptionEventArgs;
+    private readonly DispatcherUnhandledExceptionFilterEventArgs _exceptionFilterEventArgs;
 
     /// <summary>
     /// Occurs when a thread exception is thrown and uncaught during execution of a delegate by way of <see cref="Invoke(System.Action)"/> or <see cref="InvokeAsync(System.Action)"/>.
@@ -67,58 +67,46 @@ public partial class Dispatcher
 
         // The app can hook up an ExceptionFilter to avoid catching it.
         // ExceptionFilter will run REGARDLESS of whether there are exception handlers.
-        if (_unhandledExceptionFilter != null)
+        var filter = _unhandledExceptionFilter;
+        if (filter is null)
         {
-            // The default requestCatch value that is passed in the args
-            // should be returned unchanged if filters don't set them explicitly.
-            _exceptionFilterEventArgs.Initialize(e, requestCatch);
-            var bSuccess = false;
-            try
-            {
-                _unhandledExceptionFilter(this, _exceptionFilterEventArgs);
-                bSuccess = true;
-            }
-            finally
-            {
-                if (bSuccess)
-                {
-                    requestCatch = _exceptionFilterEventArgs.RequestCatch;
-                }
-
-                // For bSuccess is false,
-                // To be in line with default behavior of structured exception handling,
-                // we would want to set requestCatch to false, however, this means one
-                // poorly programmed filter will knock out all dispatcher exception handling.
-                // If an exception filter fails, we run with whatever value is set thus far.
-            }
+            return requestCatch;
         }
 
-        return requestCatch;
+        var args = _exceptionFilterEventArgs;
+        var previous = args.State;
+        args.State = (e, requestCatch);
+        try
+        {
+            filter(this, args);
+            return args.RequestCatch;
+        }
+        finally
+        {
+            args.State = previous;
+        }
     }
 
     internal bool CatchException(Exception e)
     {
-        var handled = false;
-
-        if (UnhandledException != null)
+        var handler = UnhandledException;
+        if (handler is null)
         {
-            _unhandledExceptionEventArgs.Initialize(e, false);
-
-            var bSuccess = false;
-            try
-            {
-                UnhandledException(this, _unhandledExceptionEventArgs);
-                handled = _unhandledExceptionEventArgs.Handled;
-                bSuccess = true;
-            }
-            finally
-            {
-                if (!bSuccess)
-                    handled = false;
-            }
+            return false;
         }
 
-        return handled;
+        var args = _unhandledExceptionEventArgs;
+        var previous = args.State;
+        args.State = (e, false);
+        try
+        {
+            handler(this, args);
+            return args.Handled;
+        }
+        finally
+        {
+            args.State = previous;
+        }
     }
 
     /// Returns true, if exception was handled.
