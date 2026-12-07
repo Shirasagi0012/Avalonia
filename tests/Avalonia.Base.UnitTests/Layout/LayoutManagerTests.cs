@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Controls;
@@ -11,6 +12,51 @@ namespace Avalonia.Base.UnitTests.Layout
 {
     public class LayoutManagerTests : ScopedTestBase
     {
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Scheduled_Layout_Resumes_After_A_Control_Throws(bool measure)
+        {
+            var faulty = new LayoutTestControl();
+            var sibling = new LayoutTestControl();
+            var panel = new StackPanel { Children = { faulty, sibling } };
+            var root = new LayoutTestRoot { Child = panel };
+            var other = new LayoutTestControl();
+            var otherRoot = new LayoutTestRoot { Child = other };
+            root.LayoutManager.ExecuteInitialLayoutPass();
+            otherRoot.LayoutManager.ExecuteInitialLayoutPass();
+            Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+
+            var error = new InvalidOperationException();
+            if (measure)
+            {
+                faulty.DoMeasureOverride = (_, _) => throw error;
+                faulty.InvalidateMeasure();
+            }
+            else
+            {
+                faulty.DoArrangeOverride = (_, _) => throw error;
+                faulty.InvalidateArrange();
+            }
+            other.Measured = false;
+            other.InvalidateMeasure();
+
+            Assert.Same(error, Assert.Throws<InvalidOperationException>(() => Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken)));
+
+            panel.Children.Remove(faulty);
+            sibling.Measured = sibling.Arranged = false;
+            if (measure)
+                sibling.InvalidateMeasure();
+            else
+                sibling.InvalidateArrange();
+            Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+
+            Assert.True(other.Measured);
+            Assert.True(sibling.Arranged);
+            if (measure)
+                Assert.True(sibling.Measured);
+        }
+
         [Fact]
         public void Measures_And_Arranges_InvalidateMeasured_Control()
         {

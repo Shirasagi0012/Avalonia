@@ -24,8 +24,7 @@ internal partial class MediaContext : ICompositorScheduler
     private readonly Dispatcher _dispatcher;
     private record  TopLevelInfo(Compositor Compositor, CompositingRenderer Renderer, ILayoutManager LayoutManager);
 
-    private List<Action>? _invokeOnRenderCallbacks;
-    private readonly Stack<List<Action>> _invokeOnRenderCallbackListPool = new();
+    private readonly Queue<Action> _invokeOnRenderCallbacks = new();
 
     private readonly DispatcherTimer _animationsTimer = new(DispatcherPriority.Render)
     {
@@ -190,39 +189,30 @@ internal partial class MediaContext : ICompositorScheduler
     /// </summary>
     private void FireInvokeOnRenderCallbacks()
     {
-        int callbackLoopCount = 0;
-        int count = _invokeOnRenderCallbacks?.Count ?? 0;
-
-        // This outer loop is to re-run layout in case the app causes a layout to get enqueued in response
-        // to a Loaded event. In this case we would like to re-run layout before we allow render.
-        do
+        for (var pass = 0; _invokeOnRenderCallbacks.Count > 0; ++pass)
         {
-            while (count > 0)
+            if (pass == 153)
+                throw new InvalidOperationException("Infinite layout loop detected");
+
+            // Callbacks added during layout run in the following pass.
+            try
             {
-                callbackLoopCount++;
-                if (callbackLoopCount > 153)
-                    throw new InvalidOperationException("Infinite layout loop detected");
-
-                var callbacks = _invokeOnRenderCallbacks!;
-                _invokeOnRenderCallbacks = null;
-
-                for (int i = 0; i < count; i++) 
-                    callbacks[i].Invoke();
-                
-                callbacks.Clear();
-                _invokeOnRenderCallbackListPool.Push(callbacks);
-
-                count = _invokeOnRenderCallbacks?.Count ?? 0;
+                for (var remaining = _invokeOnRenderCallbacks.Count; remaining > 0; --remaining)
+                    _invokeOnRenderCallbacks.Dequeue()();
             }
-
-            // TODO: port the rest of the Loaded logic later
-            // Fire all the pending Loaded events before Render happens
-            // but after the layout storm has subsided
-            // FireLoadedPendingCallbacks();
-
-            count =  _invokeOnRenderCallbacks?.Count ?? 0;
+            catch
+            {
+                SchedulePendingRenderAfterFailure();
+                throw;
+            }
         }
-        while (count > 0);
+    }
+
+    private void SchedulePendingRenderAfterFailure()
+    {
+        // A render requested here could coalesce with the operation that is unwinding.
+        if (_invokeOnRenderCallbacks.Count > 0 || _requestedCommits.Count > 0)
+            _dispatcher.Post(() => ScheduleRender(false), DispatcherPriority.Send);
     }
 
     /// <summary>
@@ -232,11 +222,7 @@ internal partial class MediaContext : ICompositorScheduler
     /// <param name="callback"></param>
     public void BeginInvokeOnRender(Action callback)
     {
-        if (_invokeOnRenderCallbacks == null)
-            _invokeOnRenderCallbacks =
-                _invokeOnRenderCallbackListPool.Count > 0 ? _invokeOnRenderCallbackListPool.Pop() : new();
-        
-        _invokeOnRenderCallbacks.Add(callback);
+        _invokeOnRenderCallbacks.Enqueue(callback);
 
         if (!_isRendering) 
             ScheduleRender(true);

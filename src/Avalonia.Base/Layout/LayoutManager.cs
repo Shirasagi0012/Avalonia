@@ -125,6 +125,7 @@ namespace Avalonia.Layout
 
             if (!_running)
             {
+                _queued = false;
                 const LogEventLevel timingLogLevel = LogEventLevel.Information;
                 var captureTiming = LayoutPassTimed is not null || Logger.IsEnabled(timingLogLevel, LogArea.Layout);
                 var startingTimestamp = 0L;
@@ -168,10 +169,9 @@ namespace Avalonia.Layout
                 finally
                 {
                     _running = false;
+                    _toMeasure.EndLoop();
+                    _toArrange.EndLoop();
                 }
-
-                _toMeasure.EndLoop();
-                _toArrange.EndLoop();
 
                 if (captureTiming)
                 {
@@ -197,8 +197,6 @@ namespace Avalonia.Layout
 
                 return;
             }
-
-            _queued = false;
 
             LayoutUpdated?.Invoke(this, EventArgs.Empty);
         }
@@ -262,14 +260,21 @@ namespace Avalonia.Layout
                         continue;
                     }
 
-                    var executed = request.TryExecute();
-                    executedAny |= executed;
-
-                    // Executing the request may have replaced it with a new one for the same target.
-                    if (executed && i < requests.Count && requests[i] == request)
-                        requests.RemoveAt(i);
-                    else
-                        ++i;
+                    // Only a request that reports it is not ready should be retried.
+                    var remove = true;
+                    try
+                    {
+                        remove = request.TryExecute();
+                        executedAny |= remove;
+                    }
+                    finally
+                    {
+                        // The callback may have replaced the request for this target.
+                        if (remove && i < requests.Count && requests[i] == request)
+                            requests.RemoveAt(i);
+                        else
+                            ++i;
+                    }
                 }
 
                 return executedAny;
@@ -288,18 +293,19 @@ namespace Avalonia.Layout
                 return;
             }
 
+            if (_owner?.RootVisual is not { } root)
+                return;
+
+            var wasRunning = _running;
             try
             {
-                if (_owner?.RootVisual == null)
-                    return;
-                var root = _owner.RootVisual;
                 _running = true;
                 Measure(root);
                 Arrange(root);
             }
             finally
             {
-                _running = false;
+                _running = wasRunning;
             }
 
             // Running the initial layout pass may have caused some control to be invalidated
@@ -370,25 +376,30 @@ namespace Avalonia.Layout
         private void ExecuteArrangePass()
         {
             using var _ = Diagnostic.BeginLayoutArrangePass();
-            while (_toArrange.Count > 0)
+            try
             {
-                var control = _toArrange.Dequeue();
-
-                if (!control.IsArrangeValid)
+                while (_toArrange.Count > 0)
                 {
-                    if (Arrange(control) == ArrangeResult.AncestorMeasureInvalid)
-                        _toArrangeAfterMeasure.Add(control);
+                    var control = _toArrange.Dequeue();
+
+                    if (!control.IsArrangeValid)
+                    {
+                        if (Arrange(control) == ArrangeResult.AncestorMeasureInvalid)
+                            _toArrangeAfterMeasure.Add(control);
+                    }
                 }
             }
-
-            foreach (var i in _toArrangeAfterMeasure)
+            finally
             {
-                // A control can move to another top level during the pass, and that top level arranges it itself.
-                if (i.GetLayoutRoot() == _owner)
-                    InvalidateArrange(i);
-            }
+                foreach (var i in _toArrangeAfterMeasure)
+                {
+                    // A control can move to another top level during the pass, and that top level arranges it itself.
+                    if (i.GetLayoutRoot() == _owner)
+                        InvalidateArrange(i);
+                }
 
-            _toArrangeAfterMeasure.Clear();
+                _toArrangeAfterMeasure.Clear();
+            }
         }
 
         private bool Measure(Layoutable control)

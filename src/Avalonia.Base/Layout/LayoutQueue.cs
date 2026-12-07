@@ -76,13 +76,15 @@ namespace Avalonia.Layout
         {
             foreach (KeyValuePair<T, Info> info in _loopQueueInfo)
             {
-                if (info.Value.Count >= _maxEnqueueCountPerLoop)
+                if (!info.Value.Active && info.Value.Count >= _maxEnqueueCountPerLoop)
                 {
                     _notFinalizedBuffer.Add(info);
                 }
             }
 
             _loopQueueInfo.Clear();
+            foreach (var pending in _inner)
+                _loopQueueInfo[pending] = new Info { Active = true };
 
             // Prevent layout cycle but add to next layout the non arranged/measured items that might have caused cycle
             // one more time as a final attempt.

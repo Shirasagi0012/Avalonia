@@ -59,6 +59,19 @@ namespace Avalonia.Base.UnitTests.Layout
         }
 
         [Fact]
+        public void Ending_A_Loop_With_Pending_Work_Preserves_Unique_Entries()
+        {
+            var queue = new LayoutQueue<string>(_ => true);
+            queue.BeginLoop(1);
+            queue.Enqueue("pending");
+
+            queue.EndLoop();
+            queue.Enqueue("pending");
+
+            Assert.Equal(new[] { "pending" }, queue);
+        }
+
+        [Fact]
         public void Shouldnt_Enqueue_More_Than_Limit_In_Loop()
         {
             var target = new LayoutQueue<string>(_ => true);

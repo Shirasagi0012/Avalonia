@@ -239,6 +239,38 @@ public class LayoutManagerTests_BringIntoView : ScopedTestBase
         Assert.Equal(1, secondRequest.Executions);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Throwing_Request_Preserves_Other_Requests(bool replace)
+    {
+        var first = new LayoutTestControl();
+        var second = new LayoutTestControl();
+        var root = new LayoutTestRoot { Child = new StackPanel { Children = { first, second } } };
+        root.LayoutManager.ExecuteInitialLayoutPass();
+
+        var manager = GetLayoutManager(root);
+        var replacement = new TestRequest(first);
+        var other = new TestRequest(second);
+        var error = new InvalidOperationException();
+        manager.EnqueueBringIntoView(new TestRequest(first)
+        {
+            OnExecute = () =>
+            {
+                if (replace)
+                    manager.EnqueueBringIntoView(replacement);
+                throw error;
+            }
+        });
+        manager.EnqueueBringIntoView(other);
+
+        Assert.Same(error, Assert.Throws<InvalidOperationException>(manager.ExecuteLayoutPass));
+        manager.ExecuteLayoutPass();
+
+        Assert.Equal(replace ? 1 : 0, replacement.Executions);
+        Assert.Equal(1, other.Executions);
+    }
+
     private static LayoutManager GetLayoutManager(TestRoot root)
         => Assert.IsType<LayoutManager>(root.LayoutManager, exactMatch: false);
 
