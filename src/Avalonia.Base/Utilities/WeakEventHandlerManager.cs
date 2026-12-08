@@ -192,13 +192,15 @@ namespace Avalonia.Utilities
                     //If current element isn't null and we have an empty one
                     if (target != null && empty != -1)
                     {
-                        _data[c] = default;
                         _data[empty] = r;
                         empty++;
                     }
                 }
                 if (empty != -1)
+                {
+                    Array.Clear(_data, empty, _count - empty);
                     _count = empty;
+                }
                 if (_count == 0 && !preventDestroy)
                     Destroy();
             }
