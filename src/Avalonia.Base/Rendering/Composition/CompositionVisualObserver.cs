@@ -98,9 +98,13 @@ public sealed class CompositionVisualObserver
             _clips.Add((new RoundedRect(new Rect(0, 0, node.Size.X, node.Size.Y), node.BoundsClipRadius),
                 transform, true));
         }
-        if (node.Clip is { } clip)
+        if (node.RectangularClip is { } rectangle)
         {
-            _clips.Add((node.RectangularClip?.Shape ?? new RoundedRect(clip.Bounds), transform, node.RectangularClip != null));
+            _clips.Add((rectangle.Shape, rectangle.Transform * transform, true));
+        }
+        else if (node.Clip is { } clip)
+        {
+            _clips.Add((new RoundedRect(clip.Bounds), transform, false));
         }
         if (_markers.TryGetValue(node, out var markers))
         {
@@ -120,4 +124,4 @@ public sealed class CompositionVisualObserver
     }
 }
 
-internal sealed record CompositionRectangleClip(RoundedRect Shape);
+internal sealed record CompositionRectangleClip(RoundedRect Shape, Matrix Transform);

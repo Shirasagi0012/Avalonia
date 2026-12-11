@@ -144,8 +144,9 @@ public partial class Visual
         if (comp.Clip != geometry)
         {
             comp.Clip = geometry;
-            comp.RectangularClip = clip is RectangleGeometry rect && (rect.Transform == null || rect.Transform.Value.IsIdentity)
-                ? new CompositionRectangleClip(new RoundedRect(rect.Rect, rect.RadiusX, rect.RadiusY))
+            comp.RectangularClip = clip is RectangleGeometry rect
+                ? new CompositionRectangleClip(new RoundedRect(rect.Rect, rect.RadiusX, rect.RadiusY),
+                    rect.Transform?.Value ?? Matrix.Identity)
                 : null;
         }
         
