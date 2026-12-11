@@ -5,6 +5,7 @@
     <Using>Avalonia.Rendering.Composition.Transport</Using>
     <Using>Avalonia.Rendering.Composition.Animations</Using>
     
+    <Manual Name="CompositionRectangleClip" Passthrough="true"/>
     <Manual Name="Avalonia.Platform.IGeometryImpl" Passthrough="true"/>
     <Manual Name="Avalonia.Media.ITransform" Passthrough="true"/>
     <Manual Name="Avalonia.Media.IBrush" Passthrough="true"/>
@@ -21,6 +22,7 @@
         <Property Name="Opacity" Type="float" Animated="true" DefaultValue="1"/>
         
         <Property Name="Clip" Type="Avalonia.Platform.IGeometryImpl?" Internal="true" />
+        <Property Name="RectangularClip" Type="CompositionRectangleClip?" Internal="true" />
         <Property Name="ClipToBounds" Type="bool" Animated="true" DefaultValue="true"/>
         <Property Name="Offset" Type="Vector3D" Animated="true"/>
         <Property Name="Translation" Type="Vector3D" Animated="true"/>

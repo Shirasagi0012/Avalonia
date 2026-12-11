@@ -102,6 +102,10 @@ namespace Avalonia.Controls.Primitives
             }
         }
 
+        /// <summary>Gets the existing light-dismiss overlay without creating it.</summary>
+        [global::Avalonia.Metadata.PrivateApi]
+        public Control? DismissOverlay => FindLayer<LightDismissOverlayLayer>();
+
         internal LightDismissOverlayLayer LightDismissOverlayLayer
         {
             get
