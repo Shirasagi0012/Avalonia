@@ -89,6 +89,13 @@ internal partial class ServerCompositionVisual
         public void PreSubgraph(ServerCompositionVisual node, out bool visitChildren)
         {
             visitChildren = node._isDirtyForRenderInSubgraph || node._needsBoundingBoxUpdate;
+
+            // An invisible subtree has empty bounds in its parent layer. Collect
+            // damage at that boundary while still updating any nested bitmap caches.
+            if (!node.Visible)
+            {
+                node._isDirtyForRender = true;
+            }
             
             // If this node has an alpha mask an we caused its inner bounds to change
             // then treat the node as if _isDirtyForRender was set.

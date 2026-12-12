@@ -23,6 +23,67 @@ public class RenderTargetPresentationTests : TestBase
 {
     public RenderTargetPresentationTests() : base("Composition/RenderTargetPresentation") { }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Hidden_Children_Update_Without_Damaging_The_Visible_Target(bool regions, bool cache)
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+        {
+            return;
+        }
+        using var fixture = new Fixture(true, regions, 8);
+        using var reference = new Fixture(true, regions, 8);
+        var child = Attach(fixture, Brushes.Red);
+        Attach(reference, Brushes.Blue);
+        fixture.Pump();
+        reference.Pump();
+        var observer = new CompositionVisualObserver(ElementComposition.GetElementVisual(fixture.OtherRectangle)!);
+        fixture.RequestPresentationEachTick(observer);
+        var initial = fixture.Surface.Snapshot();
+
+        fixture.Rectangle.IsVisible = false;
+        fixture.Pump();
+        var hidden = fixture.Surface.Snapshot();
+        Assert.NotEqual(initial, hidden);
+        child.SendHandlerMessage(Brushes.Blue);
+        fixture.Pump();
+        Assert.Empty(fixture.Surface.LastFrame);
+        Assert.Equal(hidden, fixture.Surface.Snapshot());
+
+        fixture.Rectangle.IsVisible = true;
+        fixture.Pump();
+        Assert.Equal(reference.Surface.Snapshot(), fixture.Surface.Snapshot());
+
+        CompositionCustomVisual Attach(Fixture scene, IImmutableBrush fill)
+        {
+            var host = scene.Rectangle;
+            if (cache)
+            {
+                host.CacheMode = new BitmapCache();
+            }
+            var visual = ElementComposition.GetElementVisual(host)!.Compositor.CreateCustomVisual(new Swatch(fill));
+            visual.Size = new Vector(40, 40);
+            ElementComposition.SetElementChildVisual(host, visual);
+            return visual;
+        }
+    }
+
+    private sealed class Swatch(IImmutableBrush fill) : CompositionCustomVisualHandler
+    {
+        private static readonly Rect Area = new Rect(8, 8, 12, 12);
+
+        public override void OnMessage(object message)
+        {
+            fill = (IImmutableBrush)message;
+            Invalidate(Area);
+        }
+
+        public override void OnRender(ImmediateDrawingContext context) => context.FillRectangle(fill, Area);
+    }
+
     [Fact]
     public void Requested_Presentation_Without_Damage_Repairs_Only_Stale_Buffers()
     {
