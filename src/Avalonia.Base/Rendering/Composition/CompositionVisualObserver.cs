@@ -120,8 +120,11 @@ public sealed class CompositionVisualObserver
         });
     }
 
+    /// <summary>How the visual and its ancestors consume the visual's content.</summary>
+    public readonly record struct ContentProperties(bool PreservesOpacity, bool CanClipToViewport);
+
     /// <summary>Clip data is valid only for the duration of the callback.</summary>
-    public delegate void Visitor(object marker, Vector size, Matrix transform, double opacity, bool preservesOpacity,
+    public delegate void Visitor(object marker, Vector size, Matrix transform, double opacity, ContentProperties content,
         IReadOnlyList<(RoundedRect Shape, Matrix Transform, bool Exact)> clips);
 
     /// <summary>Visit visible marked visuals in target-local logical coordinates.</summary>
@@ -137,10 +140,10 @@ public sealed class CompositionVisualObserver
             }
         }
         if (_root.Root?.Root is { } root)
-            Visit(root, Matrix.Identity, 1, true, visitor);
+            Visit(root, Matrix.Identity, 1, new ContentProperties(true, true), visitor);
     }
 
-    private void Visit(ServerCompositionVisual node, Matrix transform, double opacity, bool preservesOpacity, Visitor visitor)
+    private void Visit(ServerCompositionVisual node, Matrix transform, double opacity, ContentProperties content, Visitor visitor)
     {
         if (!node.Visible)
         {
@@ -151,7 +154,11 @@ public sealed class CompositionVisualObserver
             transform = local * transform;
         }
         opacity *= node.Opacity;
-        preservesOpacity &= node.OpacityMaskBrush is null && node.Effect is null;
+        // A mask changes coverage without expanding the source footprint. Effects can
+        // sample outside the viewport, and a resampled cache can move without repainting.
+        content = new ContentProperties(
+            content.PreservesOpacity && node.OpacityMaskBrush is null && node.Effect is null && node.Cache is null,
+            content.CanClipToViewport && node.Effect is null && node.Cache is null);
         var depth = _clips.Count;
         if (node.ClipToBounds)
         {
@@ -170,14 +177,14 @@ public sealed class CompositionVisualObserver
         {
             foreach (var marker in markers)
             {
-                visitor(marker, node.Size, transform, opacity, preservesOpacity, _clips);
+                visitor(marker, node.Size, transform, opacity, content, _clips);
             }
         }
         foreach (var child in node.Children!.List)
         {
             if (_ancestors.Contains(child))
             {
-                Visit(child, transform, opacity, preservesOpacity, visitor);
+                Visit(child, transform, opacity, content, visitor);
             }
         }
         _clips.RemoveRange(depth, _clips.Count - depth);
