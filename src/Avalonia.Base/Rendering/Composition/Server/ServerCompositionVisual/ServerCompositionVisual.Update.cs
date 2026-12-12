@@ -89,13 +89,6 @@ internal partial class ServerCompositionVisual
         public void PreSubgraph(ServerCompositionVisual node, out bool visitChildren)
         {
             visitChildren = node._isDirtyForRenderInSubgraph || node._needsBoundingBoxUpdate;
-
-            // An invisible subtree has empty bounds in its parent layer. Collect
-            // damage at that boundary while still updating any nested bitmap caches.
-            if (!node.Visible)
-            {
-                node._isDirtyForRender = true;
-            }
             
             // If this node has an alpha mask an we caused its inner bounds to change
             // then treat the node as if _isDirtyForRender was set.
@@ -132,6 +125,11 @@ internal partial class ServerCompositionVisual
                 // to the dirty region.
                 _dirtyRegionDisableCount++;
             }
+
+            // Nothing under an invisible node is rendered, so changes there must not produce dirty regions.
+            // Children are still visited so that their bounds stay up to date.
+            if (!node.Visible)
+                _dirtyRegionDisableCount++;
 
             // If a node in the sub-graph of this node is dirty for render and we haven't collected the bbox of one of pNode's
             // ascendants as dirty region, then we need to maintain the transform and clip stack so that we have a world transform
@@ -235,6 +233,9 @@ internal partial class ServerCompositionVisual
                 _dirtyRegionDisableCount--;
                 AddToDirtyRegion(node._transformedSubTreeBounds);
             }
+
+            if (!node.Visible)
+                _dirtyRegionDisableCount--;
 
             node._isDirtyForRender = false;
             node._isDirtyForRenderInSubgraph = false;
