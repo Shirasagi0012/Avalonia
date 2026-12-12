@@ -52,6 +52,44 @@ public class RenderTargetPresentationTests : TestBase
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Independent_Presentation_Leaves_The_Next_Drawing_Pass_Fully_Dirty(bool direct)
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+            return;
+        using var fixture = new Fixture(direct, true, 8);
+        using var reference = new Fixture(direct, true, 8);
+        reference.Pump();
+        reference.Surface.FreshBuffer = true;
+        var observer = new CompositionVisualObserver(ElementComposition.GetElementVisual(fixture.Rectangle)!);
+        var independent = false;
+        fixture.RequestPresentationEachTick(observer, () => independent);
+        for (var i = 0; i < 3; i++)
+            fixture.Pump();
+        var previouslyDrawn = fixture.Surface.Presented;
+        var previousImage = fixture.Surface.Snapshot();
+
+        independent = true;
+        fixture.Rectangle.Fill = Brushes.Blue;
+        fixture.Pump();
+        fixture.OtherRectangle.RenderTransform = new TranslateTransform(-30, 15);
+        fixture.Pump();
+        Assert.Equal(previouslyDrawn, fixture.Surface.Presented);
+        Assert.Equal(previousImage, fixture.Surface.Snapshot());
+
+        independent = false;
+        fixture.Pump();
+        reference.Rectangle.Fill = Brushes.Blue;
+        reference.OtherRectangle.RenderTransform = new TranslateTransform(-30, 15);
+        reference.Pump();
+        Assert.Equal(previouslyDrawn + 1, fixture.Surface.Presented);
+        Assert.Equal(new[] { new PixelRect(0, 0, 200, 200) }, fixture.Surface.LastFrame);
+        Assert.Equal(new[] { new PixelRect(0, 0, 200, 200) }, fixture.Surface.LastRepair);
+        Assert.Equal(reference.Surface.Snapshot(), fixture.Surface.Snapshot());
+    }
+
+    [Theory]
     [InlineData(true, false, 8)]
     [InlineData(false, false, 8)]
     [InlineData(true, true, 8)]
@@ -441,8 +479,8 @@ public class RenderTargetPresentationTests : TestBase
             Renderer.Start();
         }
 
-        public void RequestPresentationEachTick(CompositionVisualObserver observer) =>
-            _compositor.SetPreUpdateCallback(observer.RequestPresentation);
+        public void RequestPresentationEachTick(CompositionVisualObserver observer, Func<bool>? tryPresent = null) =>
+            _compositor.SetPreUpdateCallback(() => observer.RequestPresentation(tryPresent));
 
         public void Pump()
         {
