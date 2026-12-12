@@ -23,6 +23,19 @@ public sealed class CompositionVisualObserver
     }
 
     /// <summary>
+    /// Read from the platform pre-update callback. Reports changes already applied to
+    /// this target, including animation steps, shared resource changes and marker edits.
+    /// </summary>
+    public bool HasPendingChanges
+    {
+        get
+        {
+            _root.Compositor.VerifyAccess();
+            return _root.Root?.UpdateRequested == true;
+        }
+    }
+
+    /// <summary>
     /// Request a presentation of the attached target from the render thread's pre-update callback.
     /// The target can repair the acquired buffer even when the scene has no new damage.
     /// The optional callback runs once after updating the visual tree, before opening a
@@ -103,6 +116,7 @@ public sealed class CompositionVisualObserver
                 _markers.Add(node, markers);
             }
             markers.Add(marker);
+            _root.Root?.RequestUpdate();
         });
     }
 
@@ -113,6 +127,7 @@ public sealed class CompositionVisualObserver
         {
             var markers = _markers[node];
             markers.Remove(marker);
+            _root.Root?.RequestUpdate();
             if (markers.Count == 0)
             {
                 _markers.Remove(node);

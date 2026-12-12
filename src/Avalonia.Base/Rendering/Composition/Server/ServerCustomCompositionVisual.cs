@@ -65,7 +65,10 @@ internal sealed class ServerCompositionCustomVisual : ServerCompositionContainer
     {
         _wantsNextAnimationFrameAfterTick = true;
         if (Root != null)
+        {
+            Root.RequestUpdate();
             Compositor.Animations.AddToClock(this);
+        }
     }
 
     protected override void RenderCore(ServerVisualRenderContext ctx, LtrbRect currentTransformedClip)

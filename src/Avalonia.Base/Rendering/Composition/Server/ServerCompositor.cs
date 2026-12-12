@@ -265,7 +265,14 @@ namespace Avalonia.Rendering.Composition.Server
                 ExecuteServerJobs(_receivedJobQueue);
 
                 var visualPassesStarted = Stopwatch.GetTimestamp();
-                _preUpdateCallback?.Invoke();
+                if (_preUpdateCallback is { } preUpdate)
+                {
+                    // Resolve targets after attachment and resource updates. The platform
+                    // can then distinguish this tick's scene work from the content it adds.
+                    foreach (var visual in _visualOwnPropertiesRecomputePass)
+                        visual.Root?.RequestUpdate();
+                    preUpdate();
+                }
                 VisualOwnPropertiesUpdatePass();
                 AdornerUpdatePass();
                 compositorGlobalPassesElapsed += Stopwatch.GetElapsedTime(visualPassesStarted);
