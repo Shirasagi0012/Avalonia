@@ -22,6 +22,16 @@ public sealed class CompositionVisualObserver
         _root = root.Server;
     }
 
+    /// <summary>
+    /// Request a presentation of the attached target from the render thread's pre-update callback.
+    /// The target can repair the acquired buffer even when the scene has no new damage.
+    /// </summary>
+    public void RequestPresentation()
+    {
+        _root.Compositor.VerifyAccess();
+        _root.Root?.RequestFullRedraw();
+    }
+
     /// <summary>Whether the shared compositor's animation clock requires another render tick.</summary>
     public bool CompositorNeedsAnimationTick
     {

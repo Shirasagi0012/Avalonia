@@ -23,6 +23,34 @@ public class RenderTargetPresentationTests : TestBase
 {
     public RenderTargetPresentationTests() : base("Composition/RenderTargetPresentation") { }
 
+    [Fact]
+    public void Requested_Presentation_Without_Damage_Repairs_Only_Stale_Buffers()
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+            return;
+        using var fixture = new Fixture(true, false, 8);
+        fixture.Pump();
+        var observer = new CompositionVisualObserver(ElementComposition.GetElementVisual(fixture.Rectangle)!);
+        fixture.Rectangle.Fill = Brushes.Green;
+        fixture.Pump();
+        var expected = fixture.Surface.Snapshot();
+        var presented = fixture.Surface.Presented;
+        fixture.RequestPresentationEachTick(observer);
+        var repaired = false;
+        var reused = false;
+        for (var i = 0; i < 6; i++)
+        {
+            fixture.Pump();
+            Assert.Equal(++presented, fixture.Surface.Presented);
+            Assert.Empty(fixture.Surface.LastFrame);
+            Assert.Equal(expected, fixture.Surface.Snapshot());
+            repaired |= fixture.Surface.LastRepair.Length > 0;
+            reused |= fixture.Surface.LastRepair.Length == 0;
+        }
+        Assert.True(repaired);
+        Assert.True(reused);
+    }
+
     [Theory]
     [InlineData(true, false, 8)]
     [InlineData(false, false, 8)]
@@ -412,6 +440,9 @@ public class RenderTargetPresentationTests : TestBase
             _root.Initialize(Renderer, canvas);
             Renderer.Start();
         }
+
+        public void RequestPresentationEachTick(CompositionVisualObserver observer) =>
+            _compositor.SetPreUpdateCallback(observer.RequestPresentation);
 
         public void Pump()
         {
