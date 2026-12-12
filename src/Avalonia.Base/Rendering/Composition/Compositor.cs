@@ -288,6 +288,22 @@ namespace Avalonia.Rendering.Composition
             _server.SetPreUpdateCallback(callback);
         }
 
+        /// <summary>
+        /// Draw into a temporary pixel-sized surface using this compositor's current backend.
+        /// Only available during a render-thread callback. The drawing context and surface
+        /// are released when the callback returns, including when drawing throws.
+        /// </summary>
+        [PrivateApi]
+        public void RenderOffscreen(PixelSize size, Action<IDrawingContextImpl> draw)
+        {
+            _server.VerifyAccess();
+            using var current = _server.RenderInterface.EnsureCurrent();
+            using var target = _server.RenderInterface.Value.CreateOffscreenRenderTarget(
+                size, new Vector(1, 1), enableTextAntialiasing: false);
+            using var context = target.CreateDrawingContext();
+            draw(context);
+        }
+
         internal void PostServerJob(Action job) => EnqueueJob(new(job, null), false);
 
         private void EnqueueJob(CompositionJob job, bool postTarget)

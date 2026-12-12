@@ -63,6 +63,37 @@ public class CompositionCustomVisualTests : ScopedTestBase
     }
 
     [Fact]
+    public void Offscreen_Drawing_Is_Render_Scoped_And_Does_Not_Invalidate_The_Target()
+    {
+        using var services = new CompositorTestServices();
+        var handler = new Handler();
+        AttachVisual(services, handler);
+        var initialDraws = handler.DrawCount;
+        var size = new PixelSize(21, 17);
+        var compositor = services.Compositor;
+        Assert.Throws<InvalidOperationException>(() => compositor.RenderOffscreen(size, _ => { }));
+        Thread? drawnOn = null;
+        compositor.SetPreUpdateCallback(() =>
+        {
+            Assert.Throws<ApplicationException>(() =>
+                compositor.RenderOffscreen(size, _ => throw new ApplicationException()));
+            compositor.RenderOffscreen(size, drawing =>
+            {
+                drawing.Clear(Colors.Transparent);
+                drawnOn = Thread.CurrentThread;
+            });
+        });
+        ThreadRunHelper.RunOnDedicatedThreadAndWait(() =>
+        {
+            services.Timer.TriggerTick();
+            Assert.Same(Thread.CurrentThread, drawnOn);
+            Assert.Throws<InvalidOperationException>(() => compositor.RenderOffscreen(size, _ => { }));
+        });
+        compositor.SetPreUpdateCallback(null);
+        Assert.Equal(initialDraws, handler.DrawCount);
+    }
+
+    [Fact]
     public void Throwing_PreUpdate_Releases_Render_Access_And_Can_Run_Again()
     {
         using var services = new CompositorTestServices();
