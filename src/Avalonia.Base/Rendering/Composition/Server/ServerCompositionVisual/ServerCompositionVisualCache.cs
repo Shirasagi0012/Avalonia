@@ -26,7 +26,7 @@ internal class ServerCompositionVisualCache
         _cacheMode = cacheMode;
         TargetVisual = visual;
         DirtyRectCollector = new DirtyRectCollectorProxy(this);
-        MarkForFullReRender();
+        InvalidateContent();
     }
 
     public ServerCompositionVisual TargetVisual { get; }
@@ -51,18 +51,13 @@ internal class ServerCompositionVisualCache
         new(_drawAtOffset, _scaleX, _scaleY);
 
 
-    public void InvalidateProperties()
-    {
-        MarkForFullReRender();
-    }
-    
     void ResetDirtyRects()
     {
         _needToFinalizeFrame = true;
         _dirtyRectTracker.Initialize(LtrbRect.Infinite);
     }
     
-    void MarkForFullReRender()
+    public void InvalidateContent()
     {
         _needsFullReRender = true;
         ResetDirtyRects();

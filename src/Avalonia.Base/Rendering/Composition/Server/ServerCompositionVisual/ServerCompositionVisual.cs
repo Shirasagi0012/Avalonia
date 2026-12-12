@@ -67,11 +67,7 @@ namespace Avalonia.Rendering.Composition.Server
             OnCacheModeStateChanged();
         }
 
-        public void OnCacheModeStateChanged()
-        {
-            Cache?.InvalidateProperties();
-            InvalidateContent();
-        }
+        public void OnCacheModeStateChanged() => InvalidateContent();
 
 
         protected virtual void RenderCore(ServerVisualRenderContext context, LtrbRect currentTransformedClip)

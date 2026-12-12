@@ -191,6 +191,9 @@ partial class ServerCompositionVisual
 
     protected void InvalidateContent()
     {
+        // Subtree damage reaches a cache through its child walk. The cache
+        // root's own commands and resources are drawn into the same bitmap.
+        Cache?.InvalidateContent();
         _contentChanged = true;
         EnqueueForOwnBoundsRecompute();
     }

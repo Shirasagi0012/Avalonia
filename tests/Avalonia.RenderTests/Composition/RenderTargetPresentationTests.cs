@@ -71,6 +71,77 @@ public class RenderTargetPresentationTests : TestBase
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Shared_Brush_Changes_Reach_A_Cached_Visual_And_Its_Visible_Peer(bool hidden)
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+        {
+            return;
+        }
+        using var fixture = new Fixture(true, false, 8);
+        using var reference = new Fixture(true, false, 8);
+        var brush = new SolidColorBrush(Colors.Red);
+        fixture.Rectangle.CacheMode = new BitmapCache();
+        reference.Rectangle.CacheMode = new BitmapCache();
+        fixture.Rectangle.Fill = fixture.OtherRectangle.Fill = brush;
+        reference.Rectangle.Fill = reference.OtherRectangle.Fill = Brushes.Yellow;
+        fixture.Pump();
+        reference.Pump();
+        if (hidden)
+        {
+            fixture.Rectangle.IsVisible = false;
+            fixture.Pump();
+        }
+        var before = fixture.Surface.Snapshot();
+        brush.Color = Colors.Yellow;
+        fixture.Pump();
+        Assert.NotEqual(before, fixture.Surface.Snapshot());
+        if (hidden)
+        {
+            fixture.Rectangle.IsVisible = true;
+            fixture.Pump();
+        }
+        Assert.Equal(reference.Surface.Snapshot(), fixture.Surface.Snapshot());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cached_Visual_Reflects_Current_Clip_And_Mask(bool mask)
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+        {
+            return;
+        }
+        using var fixture = new Fixture(true, false, 8);
+        using var reference = new Fixture(true, false, 8);
+        fixture.Rectangle.CacheMode = new BitmapCache();
+        reference.Rectangle.CacheMode = new BitmapCache();
+        if (mask)
+        {
+            reference.Rectangle.OpacityMask = Brushes.Transparent;
+        }
+        else
+        {
+            fixture.Rectangle.Clip = new RectangleGeometry(new Rect(0, 0, 20, 40));
+            reference.Rectangle.Clip = new RectangleGeometry(new Rect(20, 0, 20, 40));
+        }
+        fixture.Pump();
+        if (mask)
+        {
+            fixture.Rectangle.OpacityMask = Brushes.Transparent;
+        }
+        else
+        {
+            fixture.Rectangle.Clip = new RectangleGeometry(new Rect(20, 0, 20, 40));
+        }
+        fixture.Pump();
+        reference.Pump();
+        Assert.Equal(reference.Surface.Snapshot(), fixture.Surface.Snapshot());
+    }
+
     private sealed class Swatch(IImmutableBrush fill) : CompositionCustomVisualHandler
     {
         private static readonly Rect Area = new Rect(8, 8, 12, 12);
