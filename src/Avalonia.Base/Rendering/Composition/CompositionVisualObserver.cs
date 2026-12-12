@@ -25,11 +25,60 @@ public sealed class CompositionVisualObserver
     /// <summary>
     /// Request a presentation of the attached target from the render thread's pre-update callback.
     /// The target can repair the acquired buffer even when the scene has no new damage.
+    /// The optional callback runs once after updating the visual tree, before opening a
+    /// drawing context. Return true if the platform presented the target independently.
     /// </summary>
-    public void RequestPresentation()
+    public void RequestPresentation(Func<bool>? tryPresent = null)
     {
         _root.Compositor.VerifyAccess();
-        _root.Root?.RequestFullRedraw();
+        _root.Root?.RequestPresentation(tryPresent);
+    }
+
+    /// <summary>
+    /// Find the marker of the last custom visual to paint, provided no other content
+    /// can cover or modify it. The platform can identify marked custom visuals known
+    /// to emit no drawing commands for this frame. Geometry and clipping are reported
+    /// by <see cref="Visit(Visitor)"/>.
+    /// </summary>
+    public object? TopmostCustomVisual(Predicate<object> isEmpty)
+    {
+        _root.Compositor.VerifyAccess();
+        if (_root.Root is not { Root: { } root } target ||
+            target.DebugOverlays != RendererDebugOverlays.None)
+            return null;
+
+        return Find(root).Marker;
+
+        (bool Blocks, object? Marker) Find(ServerCompositionVisual node)
+        {
+            if (!node.Visible || node.Opacity == 0)
+                return default;
+            if (node.Opacity != 1 || node.OpacityMaskBrush != null || node.Effect != null ||
+                node.BackdropEffect != null || node.Cache != null || node.AdornedVisual != null ||
+                node.RenderOptions != default)
+                return (true, null);
+
+            // RenderCore draws before children. Walk the entire target in reverse paint
+            // order, including branches with no markers and no hit-testable content.
+            var children = node.Children!.List;
+            for (var i = children.Count - 1; i >= 0; i--)
+            {
+                var child = Find(children[i]);
+                if (child.Blocks)
+                    return child;
+            }
+
+            if (node is ServerCompositionCustomVisual && _markers.TryGetValue(node, out var markers) &&
+                markers.Count == 1)
+                return isEmpty(markers[0]) ? default : (true, markers[0]);
+
+            // Subclasses may implement their own RenderCore.
+            if (node.GetType() == typeof(ServerCompositionContainerVisual) ||
+                node is ServerCompositionDrawListVisual { DrawListIsComplete: true, HasDrawCommands: false })
+                return default;
+
+            return (true, null);
+        }
     }
 
     /// <summary>Whether the shared compositor's animation clock requires another render tick.</summary>
@@ -87,7 +136,8 @@ public sealed class CompositionVisualObserver
             {
             }
         }
-        Visit(_root, Matrix.Identity, 1, true, visitor);
+        if (_root.Root?.Root is { } root)
+            Visit(root, Matrix.Identity, 1, true, visitor);
     }
 
     private void Visit(ServerCompositionVisual node, Matrix transform, double opacity, bool preservesOpacity, Visitor visitor)

@@ -39,7 +39,7 @@ class CompositionBorderVisual : CompositionDrawListVisual
             writer.Write(_cornerRadius);
     }
 
-    class ServerBorderVisual : ServerCompositionDrawListVisual
+    sealed class ServerBorderVisual : ServerCompositionDrawListVisual
     {
         private CornerRadius _cornerRadius;
         public ServerBorderVisual(ServerCompositor compositor, Visual v) : base(compositor, v)
@@ -55,6 +55,7 @@ class CompositionBorderVisual : CompositionDrawListVisual
 
 
         internal override CornerRadius BoundsClipRadius => _cornerRadius;
+        internal override bool DrawListIsComplete => true;
 
     }
 
