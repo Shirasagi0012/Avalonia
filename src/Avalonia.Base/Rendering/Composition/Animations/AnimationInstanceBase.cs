@@ -81,5 +81,12 @@ internal abstract class AnimationInstanceBase : IAnimationInstance
         TargetObject.Animations?.NotifyAnimationInstanceInvalidated(Property);
     }
 
+    // Expressions can read animated properties across targets. A non-visual
+    // resource may likewise have consumers in multiple visual trees.
+    public ServerCompositionTarget? ExclusiveTarget =>
+        TargetObject is ServerCompositionVisual visual && visual.Animations?.HasSubscribers(Property) != true
+            ? visual.Root
+            : null;
+
     public void OnTick() => Invalidate();
 }

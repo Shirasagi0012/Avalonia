@@ -34,6 +34,8 @@ internal sealed class ServerCompositionCustomVisual : ServerCompositionContainer
         }
     }
 
+    public ServerCompositionTarget? ExclusiveTarget => Root;
+
     public void OnTick()
     {
         _wantsNextAnimationFrameAfterTick = false;

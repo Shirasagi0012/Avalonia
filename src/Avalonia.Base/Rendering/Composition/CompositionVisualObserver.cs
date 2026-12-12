@@ -94,13 +94,13 @@ public sealed class CompositionVisualObserver
         }
     }
 
-    /// <summary>Whether the shared compositor's animation clock requires another render tick.</summary>
-    public bool CompositorNeedsAnimationTick
+    /// <summary>Whether this target or a shared animation needs another render tick.</summary>
+    public bool TargetNeedsAnimationTick
     {
         get
         {
             _root.Compositor.VerifyAccess();
-            return _root.Compositor.Animations.NeedNextTick;
+            return _root.Root is { } target && _root.Compositor.Animations.NeedsTickFor(target);
         }
     }
 
