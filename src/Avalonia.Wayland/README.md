@@ -220,11 +220,13 @@ Entities bound to a connection defined in Server/Transient dir, they should be c
 
 ## Render timer
 
-Since wayland asks us nicely to NOT render when we want to, but instead tells us when to, the render timer is not an actual
-timer, but something that gets triggered by frame callbacks. So if we expect the render timer to do something useful 
-for e. g. new surface, we need to wake it up explicitly.
-For inevitable oversights there is currently a "fallback" timer that ticks at 20FPS, but it should be removed once
-we are sure that all the cases are covered (this will likely require some refactoring of UI thread's animation engine).
+Wayland frame callbacks normally drive rendering. The worker needs an explicit wakeup when a
+surface has no previous frame, for example when creating a window.
+
+An animation can request another tick without causing damage. In that case no new buffer is attached and
+the compositor may have no frame callback pending. While animations remain active, mapped surfaces without
+a pending callback contribute a deadline based on their output refresh rate to the worker's poll loop.
+Every render pass recomputes the deadline. The existing 20 FPS starvation timer covers delayed UI commits.
 
 ## Threading rules
 

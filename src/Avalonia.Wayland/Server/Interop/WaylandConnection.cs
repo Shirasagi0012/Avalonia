@@ -51,19 +51,24 @@ class WaylandConnection : IDisposable
     }
 
 
-    unsafe void DoPoll(Span<pollfd> fds)
+    unsafe void DoPoll(Span<pollfd> fds, int timeoutMs)
     {
+        long deadline = timeoutMs > 0 ? Environment.TickCount64 + timeoutMs : 0;
         while (true)
         {
             int pollRet;
             fixed (pollfd* fdsPtr = fds)
-                pollRet = poll(fdsPtr, new IntPtr(fds.Length), -1);
-            if (pollRet <= 0)
+                pollRet = poll(fdsPtr, new IntPtr(fds.Length), timeoutMs);
+            if (pollRet < 0)
             {
                 var errno = Marshal.GetLastPInvokeError();
                 // we need to check for this because poll ignores SA_RESTART set by .NET runtime
                 if (errno == (int)Errno.EINTR)
+                {
+                    if (timeoutMs > 0)
+                        timeoutMs = (int)Math.Max(0, deadline - Environment.TickCount64);
                     continue;
+                }
                 
                 // Release the display read lock
                 Display.CancelRead();
@@ -101,6 +106,7 @@ class WaylandConnection : IDisposable
     {
         Dispatched,
         Wakeup,
+        Timeout,
         ConnectionReset
     }
 
@@ -123,7 +129,7 @@ class WaylandConnection : IDisposable
         return false;
     }
     
-    public unsafe DispatchResult DispatchQueueOrWakeup(WlEventQueue queue, int wakeupFd)
+    public unsafe DispatchResult DispatchQueueOrWakeup(WlEventQueue queue, int wakeupFd, int timeoutMs = -1)
     {
         // This initiates the race of sorts for who will have to use the wayland socket
         if (Queue.PrepareRead() == -1)
@@ -153,13 +159,13 @@ class WaylandConnection : IDisposable
             new pollfd() { fd = _fd, events = PollEvents.POLLIN },
             new pollfd() { fd = wakeupFd, events = PollEvents.POLLIN },
         };
-        DoPoll(fds);
+        DoPoll(fds, timeoutMs);
 
         if (fds[0].revents == default)
         {
-            // ppoll got woken up by the wakeup fd
+            // The wakeup fd was signaled or the animation deadline elapsed.
             Display.CancelRead();
-            return DispatchResult.Wakeup;
+            return fds[1].revents == default ? DispatchResult.Timeout : DispatchResult.Wakeup;
         }
 
         // Actual read call

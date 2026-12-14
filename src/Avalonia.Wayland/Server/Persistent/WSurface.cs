@@ -509,6 +509,14 @@ class WXdgShellSurface : WSurface, IWXdgShellSurface
     /// <summary>True iff this surface is currently mapped (xdg-shell sense).</summary>
     internal bool IsMapped => _mapped;
 
+    internal void ScheduleAnimationTick(ref WaylandAnimationClock clock, TimeSpan started)
+    {
+        if (!_mapped || IsFrameCallbackPending)
+            return;
+        foreach (var output in Outputs)
+            clock.RequestTick(started, output.RefreshMilliHz);
+    }
+
     // Committing an xdg_surface before it has a role, or before its initial
     // configure has been acked, is a protocol error. Until we're mapped, staged
     // state rides along on the commit that assigns the role (TryAttachToParent)

@@ -192,7 +192,8 @@ partial class WaylandWorker
         
         while (true)
         {
-            var res = connection.DispatchQueueOrWakeup(connection.Queue, _wakeupFd.PollFd);
+            var res = connection.DispatchQueueOrWakeup(connection.Queue, _wakeupFd.PollFd,
+                _animationClock.GetTimeoutMs(_clock.Elapsed));
             if (res == WaylandConnection.DispatchResult.ConnectionReset)
                 return;
             if (res == WaylandConnection.DispatchResult.Wakeup) 

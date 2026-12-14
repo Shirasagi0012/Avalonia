@@ -5,6 +5,7 @@ using System.Threading;
 using System.Timers;
 using Avalonia.Logging;
 using Avalonia.Rendering;
+using Avalonia.Wayland.Server.Persistent;
 
 namespace Avalonia.Wayland.Server;
 
@@ -13,6 +14,7 @@ partial class WaylandWorker
     private bool _renderLoopWakeupPending = false;
     private ServerSignaler _renderLoopWakeupSignaler = null!;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private WaylandAnimationClock _animationClock;
     private TimeSpan? _renderLoopStarvedSince;
     private readonly object _renderLoopStarvationLock = new object();
     
@@ -122,9 +124,21 @@ partial class WaylandWorker
         }
     }
 
+    private void ScheduleAnimationTick(TimeSpan started)
+    {
+        if (!Compositor.Server.Animations.NeedNextTick)
+            return;
+
+        // An animation can request its next tick without damaging the surface.
+        // No buffer swap means no new wl_surface.frame to wake the render loop.
+        foreach (var obj in _connectedObjects)
+            if (obj is WXdgShellSurface surface)
+                surface.ScheduleAnimationTick(ref _animationClock, started);
+    }
+
     private void TickRenderLoopIfNeeded()
     {
-        if (_renderLoopWakeupPending)
+        if (_renderLoopWakeupPending || _animationClock.IsDue(_clock.Elapsed))
         {
             lock (_renderLoopStarvationLock)
             {
@@ -133,9 +147,12 @@ partial class WaylandWorker
             }
 
             _renderLoopWakeupPending = false;
+            _animationClock = default;
             try
             {
+                var started = _clock.Elapsed;
                 _renderLoop.DoTick();
+                ScheduleAnimationTick(started);
             }
             catch (Exception ex)
             {
