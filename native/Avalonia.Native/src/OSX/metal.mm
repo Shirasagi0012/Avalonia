@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include "common.h"
 #include "rendertarget.h"
+#include "AvnView.h"
 #import "crapium.h"
 #include <mutex>
 
@@ -172,6 +173,11 @@ public:
 };
 
 
+@interface CAMetalLayer (AvnPrivate)
+// Private, but there since macOS 10.12 at least
+- (BOOL)isDrawableAvailable;
+@end
+
 class AvnMetalRenderSession : public ComSingleObject<IAvnMetalRenderingSession, &IID_IAvnMetalRenderingSession>
 {
     id<CAMetalDrawable> _drawable;
@@ -221,7 +227,7 @@ public:
             [buffer commit];
             [buffer waitUntilScheduled];
             [_drawable present];
-            // Restore the default asynchronous presentation for the off-thread render loop.
+            // Restore the default asynchronous presentation for the other frames.
             _layer.presentsWithTransaction = NO;
         }
         else
@@ -255,9 +261,29 @@ public:
         _colorInfo = info;
     }
 
+    bool NeedsSynchronousPainting() {
+        if (![NSThread isMainThread])
+            return false;
+
+        id delegate = _layer.delegate;
+        return [delegate isKindOfClass:[AvnView class]] && [(AvnView*)delegate isPainting];
+    }
+
+    bool IsReady() override {
+        // The layer has to be drawn now
+        if (NeedsSynchronousPainting())
+            return true;
+
+        // When isDrawableAvailable == false, CAMetalLayer.nextDrawable blocks for up to 1s until giving up.
+        // Whoever calls it holds the compositor lock that the main thread needs.
+        // Skip the frame instead for now, the render loop will draw it once a drawable is available.
+        static const bool canCheck = [CAMetalLayer instancesRespondToSelector:@selector(isDrawableAvailable)];
+        return !canCheck || [_layer isDrawableAvailable];
+    }
+
     HRESULT BeginDrawing(AvnPixelSize size, double scaling, ComPtr<IAvnMetalRenderingSession>& ret) override {
-        bool onMainThread = [NSThread isMainThread];
-        if (onMainThread)
+        bool presentWithTransaction = NeedsSynchronousPainting();
+        if (presentWithTransaction)
         {
             // Flush all existing rendering
             auto buffer = [_device->queue commandBuffer];
@@ -275,13 +301,13 @@ public:
             [CATransaction commit];
         }
 
-        if (onMainThread)
+        if (presentWithTransaction)
             _layer.presentsWithTransaction = YES;
 
         auto drawable = [_layer nextDrawable];
         if (drawable == nil)
         {
-            if (onMainThread)
+            if (presentWithTransaction)
                 _layer.presentsWithTransaction = NO;
             ret = nullptr;
             return E_FAIL;
@@ -292,7 +318,7 @@ public:
             std::lock_guard<std::mutex> guard(_colorInfoMutex);
             colorInfo = _colorInfo;
         }
-        ret = comnew<AvnMetalRenderSession>(_device, _layer, drawable, size, scaling, onMainThread, colorInfo);
+        ret = comnew<AvnMetalRenderSession>(_device, _layer, drawable, size, scaling, presentWithTransaction, colorInfo);
         return 0;
     }
 };

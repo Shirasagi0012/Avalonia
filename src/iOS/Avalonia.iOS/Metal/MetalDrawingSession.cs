@@ -2,6 +2,7 @@ using System;
 using Avalonia.Metal;
 using Avalonia.Platform;
 using CoreAnimation;
+using Metal;
 
 namespace Avalonia.iOS.Metal;
 
@@ -9,6 +10,7 @@ internal class MetalDrawingSession : IMetalPlatformSurfaceRenderingSession
 {
     private readonly MetalDevice _device;
     private readonly ICAMetalDrawable _drawable;
+    private readonly IMTLTexture _texture;
 
     public MetalDrawingSession(MetalDevice device, ICAMetalDrawable drawable, PixelSize size, double scaling,
         PlatformSurfaceColorFormat colorFormat, PlatformSurfaceColorVolume? colorVolume)
@@ -19,14 +21,24 @@ internal class MetalDrawingSession : IMetalPlatformSurfaceRenderingSession
         Scaling = scaling;
         ColorFormat = colorFormat;
         PreferredColorVolume = colorVolume;
-        Texture = _drawable.Texture.Handle;
+        _texture = _drawable.Texture;
+        Texture = _texture.Handle;
     }
 
     public void Dispose()
     {
-        var buffer = _device.Queue.CommandBuffer();
-        buffer!.PresentDrawable(_drawable);
-        buffer.Commit();
+        try
+        {
+            using var buffer = _device.Queue.CommandBuffer()!;
+            buffer.PresentDrawable(_drawable);
+            buffer.Commit();
+        }
+        finally
+        {
+            // Release now: on the finalizer thread the drawable autoreleases its layer into a pool that never drains.
+            _texture.Dispose();
+            _drawable.Dispose();
+        }
     }
 
     public IntPtr Texture { get; }

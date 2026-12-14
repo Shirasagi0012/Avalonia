@@ -137,6 +137,7 @@ internal static class EglDisplayUtils
         var extensions = egl.QueryString(display, EGL_EXTENSIONS);
         var supportsFloatFormats = HasExtension(extensions, "EGL_EXT_pixel_format_float");
 
+        var rejectedVersions = new List<string>();
         foreach (var cfg in cfgs)
         {
             if (!egl.BindApi(cfg.Api))
@@ -147,41 +148,78 @@ internal static class EglDisplayUtils
                     continue;
                 if (useEglWindowSurfaceColorSpace && !SupportsWindowSurfaceColorSpace(format.ColorSpace, extensions))
                     continue;
-                foreach (var surfaceType in surfaceTypes)
-                foreach (var stencilSize in new[] { 8, 1, 0 })
-                foreach (var depthSize in new[] { 8, 1, 0 })
+
+                var found = FindConfig(cfg.RenderableTypeBit, format);
+                if (found is not { } match)
+                    continue;
+
+                // EGL_RENDERABLE_TYPE doesn't tell which versions of the API are supported.
+                if (!CanCreateContext(egl, display, match.Config, cfg.Attributes, out var error))
                 {
-                    var attribs = new List<int>
-                    {
-                        EGL_SURFACE_TYPE, surfaceType,
-                        EGL_RENDERABLE_TYPE, cfg.RenderableTypeBit,
-                        EGL_RED_SIZE, format.ColorBits,
-                        EGL_GREEN_SIZE, format.ColorBits,
-                        EGL_BLUE_SIZE, format.ColorBits,
-                        EGL_ALPHA_SIZE, format.AlphaBits,
-                        EGL_STENCIL_SIZE, stencilSize,
-                        EGL_DEPTH_SIZE, depthSize
-                    };
-                    if (format.FloatComponents)
-                    {
-                        attribs.Add(EGL_COLOR_COMPONENT_TYPE_EXT);
-                        attribs.Add(EGL_COLOR_COMPONENT_TYPE_FLOAT_EXT);
-                    }
-
-                    attribs.Add(EGL_NONE);
-
-                    if (ChooseConfigWithProbe(egl, display, attribs.ToArray(), probeConfig) is not { } config)
-                        continue;
-
-                    egl.GetConfigAttrib(display, config, EGL_SAMPLES, out var sampleCount);
-                    egl.GetConfigAttrib(display, config, EGL_STENCIL_SIZE, out var returnedStencilSize);
-                    return new EglConfigInfo(config, cfg.Version, surfaceType, cfg.Attributes, sampleCount,
-                        returnedStencilSize, cfg.Api, format);
+                    rejectedVersions.Add($"{cfg.Version.Type} {cfg.Version.Major}.{cfg.Version.Minor} " +
+                                         $"({(EglErrors)error})");
+                    continue;
                 }
+
+                egl.GetConfigAttrib(display, match.Config, EGL_SAMPLES, out var sampleCount);
+                egl.GetConfigAttrib(display, match.Config, EGL_STENCIL_SIZE, out var returnedStencilSize);
+                return new EglConfigInfo(match.Config, cfg.Version, match.SurfaceType, cfg.Attributes, sampleCount,
+                    returnedStencilSize, cfg.Api, format);
             }
         }
 
+        if (rejectedVersions.Count > 0)
+            throw new OpenGlException("No suitable EGL config was found, eglCreateContext failed for: " +
+                                      string.Join(", ", rejectedVersions));
         throw new OpenGlException("No suitable EGL config was found");
+
+        (IntPtr Config, int SurfaceType)? FindConfig(int renderableTypeBit, EglColorBufferFormat format)
+        {
+            foreach (var surfaceType in surfaceTypes)
+            foreach (var stencilSize in new[] { 8, 1, 0 })
+            foreach (var depthSize in new[] { 8, 1, 0 })
+            {
+                var attribs = new List<int>
+                {
+                    EGL_SURFACE_TYPE, surfaceType,
+                    EGL_RENDERABLE_TYPE, renderableTypeBit,
+                    EGL_RED_SIZE, format.ColorBits,
+                    EGL_GREEN_SIZE, format.ColorBits,
+                    EGL_BLUE_SIZE, format.ColorBits,
+                    EGL_ALPHA_SIZE, format.AlphaBits,
+                    EGL_STENCIL_SIZE, stencilSize,
+                    EGL_DEPTH_SIZE, depthSize
+                };
+                if (format.FloatComponents)
+                {
+                    attribs.Add(EGL_COLOR_COMPONENT_TYPE_EXT);
+                    attribs.Add(EGL_COLOR_COMPONENT_TYPE_FLOAT_EXT);
+                }
+
+                attribs.Add(EGL_NONE);
+
+                if (ChooseConfigWithProbe(egl, display, attribs.ToArray(), probeConfig) is { } config)
+                    return (config, surfaceType);
+            }
+
+            return null;
+        }
+    }
+
+    // Expects the API of the context to be already bound with eglBindAPI.
+    private static bool CanCreateContext(EglInterface egl, IntPtr display, IntPtr config, int[] attributes,
+        out int error)
+    {
+        var context = egl.CreateContext(display, config, IntPtr.Zero, attributes);
+        if (context == IntPtr.Zero)
+        {
+            error = egl.GetError();
+            return false;
+        }
+
+        egl.DestroyContext(display, context);
+        error = EGL_SUCCESS;
+        return true;
     }
 
     internal static PlatformSurfaceColorVolume CreateScRgbColorVolume(

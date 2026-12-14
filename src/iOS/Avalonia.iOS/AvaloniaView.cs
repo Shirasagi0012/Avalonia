@@ -484,6 +484,12 @@ namespace Avalonia.iOS
                     _metalSurface = null;
                     _accessWrapper.Dispose();
                     _topLevel.Dispose();
+
+                    // The render target is gone; release the layer wrapper now rather than at the next GC.
+                    if (Layer is CAMetalLayer metalLayer)
+                    {
+                        metalLayer.Dispose();
+                    }
                 }
             }
 
