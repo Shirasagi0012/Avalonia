@@ -33,6 +33,7 @@ namespace Avalonia.Rendering.Composition.Server
         private bool _updateRequested;
         private bool _redrawRequested;
         private bool _fullRedrawRequested;
+        private Func<bool>? _tryPresent;
         private bool _disposed;
         private readonly HashSet<ServerCompositionVisual> _attachedVisuals = new();
         private readonly BackdropVolatilePass _backdropVolatilePass = new();
@@ -157,6 +158,8 @@ namespace Avalonia.Rendering.Composition.Server
 
         public void Render()
         {
+            var tryPresent = _tryPresent;
+            _tryPresent = null;
             IsWaitingForReadyRenderTarget = false;
             IsWaitingForRenderLoopWakeup = false;
             
@@ -212,6 +215,17 @@ namespace Avalonia.Rendering.Composition.Server
             {
                 IsWaitingForReadyRenderTarget = IsEnabled;
                 IsWaitingForRenderLoopWakeup = IsEnabled && _renderTarget.PlatformRenderTargetState.WillWakeUpRenderLoopWhenReady;
+                return;
+            }
+
+            if (tryPresent?.Invoke() == true)
+            {
+                // Independent presentation updates neither our retained layer nor a
+                // render-target buffer. The next drawing pass must establish both.
+                _partialPresentationHistory = null;
+                _fullRedrawRequested = true;
+                _redrawRequested = false;
+                DirtyRects.Initialize(new LtrbRect(0, 0, PixelSize.Width, PixelSize.Height));
                 return;
             }
 
@@ -502,5 +516,11 @@ namespace Avalonia.Rendering.Composition.Server
         }
 
         public void RequestFullRedraw() => _redrawRequested = true;
+
+        internal void RequestPresentation(Func<bool>? tryPresent)
+        {
+            _tryPresent = tryPresent;
+            RequestFullRedraw();
+        }
     }
 }

@@ -24,6 +24,204 @@ public class RenderTargetPresentationTests : TestBase
     public RenderTargetPresentationTests() : base("Composition/RenderTargetPresentation") { }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Hidden_Children_Update_Without_Damaging_The_Visible_Target(bool regions, bool cache)
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+        {
+            return;
+        }
+        using var fixture = new Fixture(true, regions, 8);
+        using var reference = new Fixture(true, regions, 8);
+        var child = Attach(fixture, Brushes.Red);
+        Attach(reference, Brushes.Blue);
+        fixture.Pump();
+        reference.Pump();
+        var observer = new CompositionVisualObserver(ElementComposition.GetElementVisual(fixture.OtherRectangle)!);
+        fixture.RequestPresentationEachTick(observer);
+        var initial = fixture.Surface.Snapshot();
+
+        fixture.Rectangle.IsVisible = false;
+        fixture.Pump();
+        var hidden = fixture.Surface.Snapshot();
+        Assert.NotEqual(initial, hidden);
+        child.SendHandlerMessage(Brushes.Blue);
+        fixture.Pump();
+        Assert.Empty(fixture.Surface.LastFrame);
+        Assert.Equal(hidden, fixture.Surface.Snapshot());
+
+        fixture.Rectangle.IsVisible = true;
+        fixture.Pump();
+        Assert.Equal(reference.Surface.Snapshot(), fixture.Surface.Snapshot());
+
+        CompositionCustomVisual Attach(Fixture scene, IImmutableBrush fill)
+        {
+            var host = scene.Rectangle;
+            if (cache)
+            {
+                host.CacheMode = new BitmapCache();
+            }
+            var visual = ElementComposition.GetElementVisual(host)!.Compositor.CreateCustomVisual(new Swatch(fill));
+            visual.Size = new Vector(40, 40);
+            ElementComposition.SetElementChildVisual(host, visual);
+            return visual;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Shared_Brush_Changes_Reach_A_Cached_Visual_And_Its_Visible_Peer(bool hidden)
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+        {
+            return;
+        }
+        using var fixture = new Fixture(true, false, 8);
+        using var reference = new Fixture(true, false, 8);
+        var brush = new SolidColorBrush(Colors.Red);
+        fixture.Rectangle.CacheMode = new BitmapCache();
+        reference.Rectangle.CacheMode = new BitmapCache();
+        fixture.Rectangle.Fill = fixture.OtherRectangle.Fill = brush;
+        reference.Rectangle.Fill = reference.OtherRectangle.Fill = Brushes.Yellow;
+        fixture.Pump();
+        reference.Pump();
+        if (hidden)
+        {
+            fixture.Rectangle.IsVisible = false;
+            fixture.Pump();
+        }
+        var before = fixture.Surface.Snapshot();
+        brush.Color = Colors.Yellow;
+        fixture.Pump();
+        Assert.NotEqual(before, fixture.Surface.Snapshot());
+        if (hidden)
+        {
+            fixture.Rectangle.IsVisible = true;
+            fixture.Pump();
+        }
+        Assert.Equal(reference.Surface.Snapshot(), fixture.Surface.Snapshot());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cached_Visual_Reflects_Current_Clip_And_Mask(bool mask)
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+        {
+            return;
+        }
+        using var fixture = new Fixture(true, false, 8);
+        using var reference = new Fixture(true, false, 8);
+        fixture.Rectangle.CacheMode = new BitmapCache();
+        reference.Rectangle.CacheMode = new BitmapCache();
+        if (mask)
+        {
+            reference.Rectangle.OpacityMask = Brushes.Transparent;
+        }
+        else
+        {
+            fixture.Rectangle.Clip = new RectangleGeometry(new Rect(0, 0, 20, 40));
+            reference.Rectangle.Clip = new RectangleGeometry(new Rect(20, 0, 20, 40));
+        }
+        fixture.Pump();
+        if (mask)
+        {
+            fixture.Rectangle.OpacityMask = Brushes.Transparent;
+        }
+        else
+        {
+            fixture.Rectangle.Clip = new RectangleGeometry(new Rect(20, 0, 20, 40));
+        }
+        fixture.Pump();
+        reference.Pump();
+        Assert.Equal(reference.Surface.Snapshot(), fixture.Surface.Snapshot());
+    }
+
+    private sealed class Swatch(IImmutableBrush fill) : CompositionCustomVisualHandler
+    {
+        private static readonly Rect Area = new Rect(8, 8, 12, 12);
+
+        public override void OnMessage(object message)
+        {
+            fill = (IImmutableBrush)message;
+            Invalidate(Area);
+        }
+
+        public override void OnRender(ImmediateDrawingContext context) => context.FillRectangle(fill, Area);
+    }
+
+    [Fact]
+    public void Requested_Presentation_Without_Damage_Repairs_Only_Stale_Buffers()
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+            return;
+        using var fixture = new Fixture(true, false, 8);
+        fixture.Pump();
+        var observer = new CompositionVisualObserver(ElementComposition.GetElementVisual(fixture.Rectangle)!);
+        fixture.Rectangle.Fill = Brushes.Green;
+        fixture.Pump();
+        var expected = fixture.Surface.Snapshot();
+        var presented = fixture.Surface.Presented;
+        fixture.RequestPresentationEachTick(observer);
+        var repaired = false;
+        var reused = false;
+        for (var i = 0; i < 6; i++)
+        {
+            fixture.Pump();
+            Assert.Equal(++presented, fixture.Surface.Presented);
+            Assert.Empty(fixture.Surface.LastFrame);
+            Assert.Equal(expected, fixture.Surface.Snapshot());
+            repaired |= fixture.Surface.LastRepair.Length > 0;
+            reused |= fixture.Surface.LastRepair.Length == 0;
+        }
+        Assert.True(repaired);
+        Assert.True(reused);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Independent_Presentation_Leaves_The_Next_Drawing_Pass_Fully_Dirty(bool direct)
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+            return;
+        using var fixture = new Fixture(direct, true, 8);
+        using var reference = new Fixture(direct, true, 8);
+        reference.Pump();
+        reference.Surface.FreshBuffer = true;
+        var observer = new CompositionVisualObserver(ElementComposition.GetElementVisual(fixture.Rectangle)!);
+        var independent = false;
+        fixture.RequestPresentationEachTick(observer, () => independent);
+        for (var i = 0; i < 3; i++)
+            fixture.Pump();
+        var previouslyDrawn = fixture.Surface.Presented;
+        var previousImage = fixture.Surface.Snapshot();
+
+        independent = true;
+        fixture.Rectangle.Fill = Brushes.Blue;
+        fixture.Pump();
+        fixture.OtherRectangle.RenderTransform = new TranslateTransform(-30, 15);
+        fixture.Pump();
+        Assert.Equal(previouslyDrawn, fixture.Surface.Presented);
+        Assert.Equal(previousImage, fixture.Surface.Snapshot());
+
+        independent = false;
+        fixture.Pump();
+        reference.Rectangle.Fill = Brushes.Blue;
+        reference.OtherRectangle.RenderTransform = new TranslateTransform(-30, 15);
+        reference.Pump();
+        Assert.Equal(previouslyDrawn + 1, fixture.Surface.Presented);
+        Assert.Equal(new[] { new PixelRect(0, 0, 200, 200) }, fixture.Surface.LastFrame);
+        Assert.Equal(new[] { new PixelRect(0, 0, 200, 200) }, fixture.Surface.LastRepair);
+        Assert.Equal(reference.Surface.Snapshot(), fixture.Surface.Snapshot());
+    }
+
+    [Theory]
     [InlineData(true, false, 8)]
     [InlineData(false, false, 8)]
     [InlineData(true, true, 8)]
@@ -412,6 +610,9 @@ public class RenderTargetPresentationTests : TestBase
             _root.Initialize(Renderer, canvas);
             Renderer.Start();
         }
+
+        public void RequestPresentationEachTick(CompositionVisualObserver observer, Func<bool>? tryPresent = null) =>
+            _compositor.SetPreUpdateCallback(() => observer.RequestPresentation(tryPresent));
 
         public void Pump()
         {

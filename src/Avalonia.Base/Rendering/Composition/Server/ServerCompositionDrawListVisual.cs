@@ -19,6 +19,8 @@ internal class ServerCompositionDrawListVisual : ServerCompositionContainerVisua
     public readonly Visual UiVisual;
 #endif
     private ServerCompositionRenderData? _renderCommands;
+    internal bool HasDrawCommands => _renderCommands != null;
+    internal virtual bool DrawListIsComplete => GetType() == typeof(ServerCompositionDrawListVisual);
     
     public ServerCompositionDrawListVisual(ServerCompositor compositor, Visual v) : base(compositor)
     {
