@@ -124,6 +124,9 @@ class ServerObjectAnimations
         OnSetDirectValue(property);
     }
     
+    public bool HasSubscribers(CompositionProperty member) =>
+        _subscriptions.TryGetValue(member, out var store) && store.Subscribers is { Count: > 0 };
+
     public void SubscribeToInvalidation(CompositionProperty member, IAnimationInstance animation)
     {
         if (!_subscriptions.TryGetValue(member, out var store))

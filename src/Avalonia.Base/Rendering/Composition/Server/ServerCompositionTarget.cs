@@ -30,7 +30,7 @@ namespace Avalonia.Rendering.Composition.Server
         private IDrawingContextLayerImpl? _layer;
         private PartialPresentationDirtyRectHistory? _partialPresentationHistory;
         private Matrix _outputTransform = Matrix.Identity;
-        private bool _updateRequested;
+        internal bool UpdateRequested { get; private set; }
         private bool _redrawRequested;
         private bool _fullRedrawRequested;
         private Func<bool>? _tryPresent;
@@ -113,7 +113,7 @@ namespace Avalonia.Rendering.Composition.Server
 
         partial void DeserializeChangesExtra(BatchStreamReader c)
         {
-            _redrawRequested = true;
+            RequestFullRedraw();
             _fullRedrawRequested = true;
         }
         
@@ -150,7 +150,7 @@ namespace Avalonia.Rendering.Composition.Server
                 // tests see its dirty rects too.
                 _backdropVolatilePass.Run(this, collector, Scaling);
 
-                _updateRequested = false;
+                UpdateRequested = false;
 
                 _overlays.MarkUpdateCallEnd();
             }
@@ -203,7 +203,7 @@ namespace Avalonia.Rendering.Composition.Server
                 return;
             }
 
-            if (DirtyRects.IsEmpty && !_redrawRequested && !_updateRequested)
+            if (DirtyRects.IsEmpty && !_redrawRequested && !UpdateRequested)
                 return;
 
             _redrawRequested |= !DirtyRects.IsEmpty;
@@ -437,7 +437,7 @@ namespace Avalonia.Rendering.Composition.Server
             }
         }
 
-        public void RequestUpdate() => _updateRequested = true;
+        public void RequestUpdate() => UpdateRequested = true;
 
         public void Dispose()
         {
@@ -515,7 +515,11 @@ namespace Avalonia.Rendering.Composition.Server
             }
         }
 
-        public void RequestFullRedraw() => _redrawRequested = true;
+        public void RequestFullRedraw()
+        {
+            RequestUpdate();
+            _redrawRequested = true;
+        }
 
         internal void RequestPresentation(Func<bool>? tryPresent)
         {

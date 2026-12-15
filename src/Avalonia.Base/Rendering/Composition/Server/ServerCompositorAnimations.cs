@@ -37,6 +37,18 @@ internal class ServerCompositorAnimations
 
     public bool NeedNextTick => _clockItems.Count > 0;
 
+    public bool NeedsTickFor(ServerCompositionTarget target)
+    {
+        foreach (var item in _clockItems)
+        {
+            if (item.ExclusiveTarget is not { } owner || owner == target)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void AddDirtyAnimatedObject(ServerObjectAnimations obj)
     {
         if (_dirtyAnimatedObjects.Add(obj))
