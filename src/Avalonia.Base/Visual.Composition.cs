@@ -139,7 +139,16 @@ public partial class Visual
         comp.Visible = IsVisible;
         comp.Opacity = (float)Opacity;
         comp.ClipToBounds = ClipToBounds;
-        comp.Clip = Clip?.PlatformImpl;
+        var clip = Clip;
+        var geometry = clip?.PlatformImpl;
+        if (comp.Clip != geometry)
+        {
+            comp.Clip = geometry;
+            comp.RectangularClip = clip is RectangleGeometry rect
+                ? new CompositionRectangleClip(new RoundedRect(rect.Rect, rect.RadiusX, rect.RadiusY),
+                    rect.Transform?.Value ?? Matrix.Identity)
+                : null;
+        }
         
         if (!Equals(comp.OpacityMask, OpacityMask))
             comp.OpacityMask = OpacityMask;

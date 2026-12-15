@@ -5,18 +5,7 @@ namespace Avalonia.Rendering.Composition.Server;
 
 internal partial class ServerCompositionExperimentalAcrylicVisual
 {
-    protected override void PushClipToBounds(IDrawingContextImpl canvas)
-    {
-        var clipRect = new Rect(new Size(Size.X, Size.Y));
-        if (_cornerRadius == default)
-        {
-            canvas.PushClip(clipRect);
-        }
-        else
-        {
-            canvas.PushClip(new RoundedRect(clipRect, _cornerRadius));
-        }
-    }
+    internal override CornerRadius BoundsClipRadius => _cornerRadius;
 
     protected override void RenderCore(ServerVisualRenderContext context, LtrbRect currentTransformedClip)
     {

@@ -326,8 +326,20 @@ partial class ServerCompositionVisual
         }
     }
 
-    protected virtual void PushClipToBounds(IDrawingContextImpl canvas) =>
-        canvas.PushClip(new Rect(0, 0, Size.X, Size.Y));
+    internal virtual CornerRadius BoundsClipRadius => default;
+
+    private void PushClipToBounds(IDrawingContextImpl canvas)
+    {
+        var bounds = new Rect(0, 0, Size.X, Size.Y);
+        if (BoundsClipRadius == default)
+        {
+            canvas.PushClip(bounds);
+        }
+        else
+        {
+            canvas.PushClip(new RoundedRect(bounds, BoundsClipRadius));
+        }
+    }
 
     public (int visited, int rendered) Render(IDrawingContextImpl canvas, LtrbRect clip, IDirtyRectTracker? dirtyRects,
         bool renderChildren = true, bool skipRootVisualTransform = false, bool renderingToBitmapCache = false)
