@@ -32,7 +32,7 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         public bool EnableOverlayLayer { get; set; }
 
-        internal bool EnablePopupOverlayLayer { get; set; }
+        public bool EnablePopupOverlayLayer { get; set; }
 
         /// <summary>
         /// Gets or sets a value indicating whether a <see cref="Avalonia.Controls.Primitives.TextSelectorLayer"/> is
@@ -101,6 +101,10 @@ namespace Avalonia.Controls.Primitives
                 return rv;
             }
         }
+
+        /// <summary>Gets the existing light-dismiss overlay without creating it.</summary>
+        [global::Avalonia.Metadata.PrivateApi]
+        public Control? DismissOverlay => FindLayer<LightDismissOverlayLayer>();
 
         internal LightDismissOverlayLayer LightDismissOverlayLayer
         {
