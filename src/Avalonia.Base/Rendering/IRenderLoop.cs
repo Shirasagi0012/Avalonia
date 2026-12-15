@@ -37,6 +37,6 @@ namespace Avalonia.Rendering
         /// Wakes up the render loop to schedule the next tick.
         /// Thread-safe: can be called from any thread.
         /// </summary>
-        internal void Wakeup();
+        void Wakeup();
     }
 }

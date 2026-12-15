@@ -34,6 +34,7 @@ namespace Avalonia.Rendering.Composition.Server
         public CompositorPools Pools { get; } = new();
         private readonly object _lock = new object();
         private Thread? _safeThread;
+        private volatile Action? _preUpdateCallback;
         private bool _uiThreadIsInsideRender;
         public PlatformRenderInterfaceContextManager RenderInterface { get; }
         internal static readonly object RenderThreadDisposeStartMarker = new();
@@ -71,6 +72,8 @@ namespace Avalonia.Rendering.Composition.Server
         }
 
         internal void UpdateServerTime() => ServerNow = Clock.Elapsed;
+
+        public void SetPreUpdateCallback(Action? callback) => _preUpdateCallback = callback;
 
         readonly List<CompositionBatch> _reusableToNotifyProcessedList = new();
         readonly List<CompositionBatch> _reusableToNotifyRenderedList = new();
@@ -239,12 +242,6 @@ namespace Avalonia.Rendering.Composition.Server
 
             ApplyEnqueuedRenderResourceChangesPass();
             
-            VisualOwnPropertiesUpdatePass();
-            
-            // Adorners need to be updated after own properties recompute pass,
-            // because they may depend on ancestor's transform chain to be consistent
-            AdornerUpdatePass();
-
             return Stopwatch.GetElapsedTime(compositorGlobalPassesStarted);
         }
         
@@ -260,6 +257,14 @@ namespace Avalonia.Rendering.Composition.Server
                     return true;
                 RenderInterface.EnsureValidBackendContext();
                 ExecuteServerJobs(_receivedJobQueue);
+
+                // Server jobs can invalidate visuals. Resolve their bounds and dependent adorner
+                // transforms before the targets collect damage for this frame.
+                var visualPassesStarted = Stopwatch.GetTimestamp();
+                _preUpdateCallback?.Invoke();
+                VisualOwnPropertiesUpdatePass();
+                AdornerUpdatePass();
+                compositorGlobalPassesElapsed += Stopwatch.GetElapsedTime(visualPassesStarted);
 
                 foreach (var t in _activeTargets)
                 {
