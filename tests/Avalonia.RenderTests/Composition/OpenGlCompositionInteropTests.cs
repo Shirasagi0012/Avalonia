@@ -9,8 +9,10 @@ using Avalonia.Platform;
 using Avalonia.Platform.Surfaces;
 using Avalonia.Rendering;
 using Avalonia.Rendering.Composition;
+using Avalonia.Rendering.SceneGraph;
 using Avalonia.Threading;
 using Avalonia.UnitTests;
+using SkiaSharp;
 using Xunit;
 using static Avalonia.OpenGL.GlConsts;
 using Vector4 = System.Numerics.Vector4;
@@ -550,6 +552,123 @@ public class OpenGlCompositionInteropTests : TestBase
         Assert.Equal(((byte)255, (byte)0, (byte)0, (byte)255), scaffolding.GetPixel(50, 50));
         Assert.Equal(PlatformSurfaceColorFormat.Unmanaged, control.RenderColorFormat);
         Assert.Equal(PlatformSurfaceColorFormat.Unmanaged, control.ActiveColorFormat);
+    }
+
+    private sealed class HdrSkiaControl : Control
+    {
+        public SKColorF LinearColor { get; init; }
+
+        public override void Render(DrawingContext context)
+        {
+            context.Custom(new DrawOperation(new Rect(Bounds.Size), LinearColor));
+        }
+
+        private sealed class DrawOperation(Rect bounds, SKColorF linearColor) : ICustomDrawOperation
+        {
+            public Rect Bounds => bounds;
+            public void Dispose() { }
+            public bool Equals(ICustomDrawOperation? other) => false;
+            public bool HitTest(Point p) => bounds.Contains(p);
+
+            public void Render(ImmediateDrawingContext context)
+            {
+                if (!context.TryGetFeature<ISkiaSharpApiLeaseFeature>(out var leaseFeature))
+                    return;
+
+                using var lease = leaseFeature.Lease();
+                using var linearSrgb = SKColorSpace.CreateSrgbLinear();
+                var rect = SKRect.Create((float)bounds.Width, (float)bounds.Height);
+                using var shader = SKShader.CreateLinearGradient(
+                    new SKPoint(rect.Left, rect.Top), new SKPoint(rect.Right, rect.Top),
+                    [linearColor, linearColor], linearSrgb, [0f, 1f], SKShaderTileMode.Clamp);
+                using var paint = new SKPaint { Shader = shader };
+                lease.SkCanvas.DrawRect(rect, paint);
+            }
+        }
+    }
+
+    [Fact]
+    public void DropShadowEffect_Preserves_Extended_Range_Content_And_Draws_Shadow()
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+            return;
+
+        var hdrControl = new HdrSkiaControl
+        {
+            Width = 60,
+            Height = 60,
+            LinearColor = new SKColorF(4f, -0.25f, 0.214f, 1f)
+        };
+        var host = new Border
+        {
+            Width = 100,
+            Height = 100,
+            Background = Brushes.White,
+            Child = new Border
+            {
+                Width = 60,
+                Height = 60,
+                Margin = new Thickness(20, 15, 20, 25),
+                Effect = new ImmutableDropShadowEffect(0, 8, 16, Color.FromArgb(102, 0, 0, 0), 1),
+                Child = hdrControl
+            }
+        };
+
+        using var scaffolding = new CompositorScaffolding(host, MesaSoftwareRenderer.Gl, new PixelSize(100, 100),
+            s_linearFp16);
+        scaffolding.Pump();
+
+        var foreground = scaffolding.GetFloatPixel(50, 45);
+        Assert.InRange(foreground.X, 3.95f, 4.05f);
+        Assert.InRange(foreground.Y, -0.27f, -0.23f);
+        Assert.InRange(foreground.Z, 0.20f, 0.23f);
+        Assert.InRange(foreground.W, 0.99f, 1.01f);
+
+        var shadow = scaffolding.GetFloatPixel(50, 79);
+        Assert.InRange(shadow.X, 0.1f, 0.85f);
+        Assert.InRange(shadow.W, 0.99f, 1.01f);
+
+        var background = scaffolding.GetFloatPixel(5, 5);
+        Assert.InRange(background.X, 0.98f, 1.02f);
+        Assert.InRange(background.W, 0.99f, 1.01f);
+    }
+
+    [Fact]
+    public void Backdrop_DropShadowEffect_Preserves_Extended_Range_Backdrop()
+    {
+        if (!MesaSoftwareRenderer.GlEnabled)
+            return;
+
+        var host = new Panel
+        {
+            Width = 100,
+            Height = 100,
+            Children =
+            {
+                new HdrSkiaControl
+                {
+                    Width = 100,
+                    Height = 100,
+                    LinearColor = new SKColorF(4f, -0.25f, 0.214f, 1f)
+                },
+                new Border
+                {
+                    Width = 60,
+                    Height = 60,
+                    BackdropEffect = new ImmutableDropShadowEffect(0, 8, 16, Color.FromArgb(102, 0, 0, 0), 1)
+                }
+            }
+        };
+
+        using var scaffolding = new CompositorScaffolding(host, MesaSoftwareRenderer.Gl, new PixelSize(100, 100),
+            s_linearFp16);
+        scaffolding.Pump();
+
+        var backdrop = scaffolding.GetFloatPixel(50, 50);
+        Assert.InRange(backdrop.X, 3.95f, 4.05f);
+        Assert.InRange(backdrop.Y, -0.27f, -0.23f);
+        Assert.InRange(backdrop.Z, 0.20f, 0.23f);
+        Assert.InRange(backdrop.W, 0.99f, 1.01f);
     }
 }
 #endif

@@ -48,7 +48,7 @@ partial class DrawingContextImpl
                 alpha *= _currentOpacity;
             var color = new SKColor(drop.Color.R, drop.Color.G, drop.Color.B, (byte)Math.Max(0, Math.Min(255, alpha)));
 
-            return SKImageFilter.CreateDropShadow((float)drop.OffsetX, (float)drop.OffsetY, sigma, sigma, color);
+            return CreateDropShadowFilter(drop, sigma, color);
         }
 
         return null;
@@ -57,7 +57,7 @@ partial class DrawingContextImpl
     // A backdrop effect reads the backdrop only inside the backdrop bounds: the input is cropped to them, and a
     // blur sees the content mirrored at the edges (same as CSS backdrop-filter and WinRT). The current opacity
     // is not part of the filter: the callers apply it when they draw the result.
-    static SKImageFilter? CreateBackdropEffect(IEffect effect, SKRect bounds)
+    SKImageFilter? CreateBackdropEffect(IEffect effect, SKRect bounds)
     {
         if (effect is IBlurEffect blur)
         {
@@ -73,11 +73,25 @@ partial class DrawingContextImpl
             var alpha = (byte)Math.Max(0, Math.Min(255, drop.Color.A * drop.Opacity));
             var color = new SKColor(drop.Color.R, drop.Color.G, drop.Color.B, alpha);
             using var cropped = SKImageFilter.CreateOffset(0, 0, null, bounds);
-            return SKImageFilter.CreateDropShadow((float)drop.OffsetX, (float)drop.OffsetY, sigma, sigma, color,
-                cropped);
+            return CreateDropShadowFilter(drop, sigma, color, cropped);
         }
 
         return null;
+    }
+
+    SKImageFilter? CreateDropShadowFilter(IDropShadowEffect drop, float sigma, SKColor color,
+        SKImageFilter? input = null)
+    {
+        var offsetX = (float)drop.OffsetX;
+        var offsetY = (float)drop.OffsetY;
+        if (!_colorFormat.IsExtendedRange)
+            return SKImageFilter.CreateDropShadow(offsetX, offsetY, sigma, sigma, color, input);
+
+        // Skia's DropShadow image filter composites the foreground over the shadow through a clamped blend
+        // stage, truncating extended-range values to [0, 1] even on GPU RgbaF16 layers. Merging
+        // DropShadowOnly beneath the original input composites with unclamped SrcOver instead.
+        using var shadow = SKImageFilter.CreateDropShadowOnly(offsetX, offsetY, sigma, sigma, color, input);
+        return shadow is null ? null : SKImageFilter.CreateMerge(shadow, input!);
     }
 
     public bool SupportsBackdrop => Surface != null;
