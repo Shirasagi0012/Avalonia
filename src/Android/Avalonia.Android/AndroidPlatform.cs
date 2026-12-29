@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Versioning;
+using System.Threading;
 using Avalonia.Android;
 using Avalonia.Android.Platform;
 using Avalonia.Android.Platform.Input;
@@ -109,6 +110,8 @@ namespace Avalonia.Android
         internal static Compositor? Compositor { get; private set; }
         internal static ChoreographerTimer? Timer { get; private set; }
         internal static bool IsExtendedLinearColorActive { get; private set; }
+
+        public Lock SharedRenderLock { get; } = new Lock();
 
         public static void Initialize()
         {
